@@ -67,6 +67,17 @@ function createGenerationTools({ service, listProviders, docsDir }) {
         + 'Local Generation API described there: if you would rather call that HTTP API '
         + 'yourself, do — the document says how.';
 
+    // Agents that lacked a provider value went searching Helper's folders, settings files
+    // and browser storage for it. Repeated in the descriptions and in every failure.
+    const askThePerson =
+        'If a parameter needs a value only the person has — a server or tunnel address — ask '
+        + 'them for it. If a key or a token is missing, never ask for it in the chat — it would '
+        + 'go into your context; say which one is missing and let the person set it in Helper. '
+        + 'Do not dig through Helper\'s own files — installation and data folders, settings '
+        + 'files, source code, WebHelper\'s browser storage — for such values; of Helper\'s '
+        + 'files, read only the documents named here and the files whose paths these tools '
+        + 'return.';
+
     const TOOLS = [
         {
             name: 'gen_list_providers',
@@ -96,7 +107,7 @@ function createGenerationTools({ service, listProviders, docsDir }) {
                 + 'handling. Read it before gen_start: the request must carry every '
                 + '`parameters[].name` in `params`. The rules for turning this description '
                 + `into a request are in ${apiDocPath}, section "How to turn a discovered `
-                + 'provider into a request".',
+                + 'provider into a request". ' + askThePerson,
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -121,6 +132,7 @@ function createGenerationTools({ service, listProviders, docsDir }) {
                 + 'keys of `params`. `aspect_ratio` is required for text-to-image. '
                 + 'Without sourceImagePath, the first referenceImagePaths entry becomes the '
                 + 'source. '
+                + askThePerson + ' '
                 + apiDocPointer + ' '
                 + 'To write an inline `provider` object, read ONLY these sections of '
                 + `${providersGuidePath}: 3.2 Image Format, 3.3 Mask Handling, 3.4 Reference `
@@ -235,7 +247,7 @@ function createGenerationTools({ service, listProviders, docsDir }) {
             // A rejected request carries a message written for an API consumer, which is
             // exactly what the agent needs. Anything without a status is our own fault.
             if (error && error.statusCode && error.statusCode < 500) {
-                return textResult(`The generation was not started: ${error.message}`, true);
+                return textResult(`The generation was not started: ${error.message} ${askThePerson}`, true);
             }
             throw error;
         }
@@ -275,6 +287,8 @@ function createGenerationTools({ service, listProviders, docsDir }) {
         delete payload.statusUrl;
         if (!terminal) {
             payload.next = 'Still in progress. Call gen_get_status again.';
+        } else if (generation.status === 'failed') {
+            payload.next = askThePerson;
         }
         return textResult(JSON.stringify(payload, null, 2), generation.status === 'failed');
     }

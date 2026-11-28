@@ -23,6 +23,25 @@ In that order, every time.
 If you cannot see the image — if your client did not show it to you — say so plainly. Do
 not work out what is in the document from layer names and present the guess as fact.
 
+## Helper's own files are off limits
+
+Do not dig through Helper's own files — its installation and data folders, settings files,
+source code, WebHelper's storage in the browser — looking for information, a missing value
+or a way around a limit. Settings files hold the person's keys, and the same rule holds on
+the computers of people you will never meet. What you need from Helper comes through the
+tools of this server and the documents their descriptions name; files whose paths a tool
+returned to you — captures, generated images — are yours to open. This holds for scripts
+you run with `ps_execute_script` too.
+
+- **A value only the person has** — a server or tunnel address for a `gen_` provider, for
+  example — you ask them for in one short question.
+- **Never ask for a key or a token in the chat.** Whatever is typed there goes into your
+  context and to your model's provider. Say which key is missing; the person sets it in
+  Helper themselves. If someone pastes a key anyway, do not repeat it and do not write it
+  anywhere.
+- Helper's code and settings are open to you only when the person asked you to work on
+  them.
+
 ## Eyes find, pixels measure
 
 `ps_get_image` is not only for checking a result. It is how you find out what is where —

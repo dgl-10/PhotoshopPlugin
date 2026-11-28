@@ -47,7 +47,16 @@ const SERVER_INSTRUCTIONS =
     + 'Finish with ps_finish_task.\n'
     + 'The gen_ tools are a separate thing: they generate images through paid providers and '
     + 'do not touch the Photoshop document, so they need no ps_start_task and no task id. '
-    + 'Their descriptions say where the full documentation is.';
+    + 'Their descriptions say where the full documentation is.\n'
+    + 'Do not dig through Helper\'s own files — its installation and data folders, settings '
+    + 'files, source code, WebHelper\'s storage in the browser — looking for information, a '
+    + 'missing value or a way around a limit. Of Helper\'s files, read only the documents the '
+    + 'tool descriptions name and the files whose paths a tool returned to you, such as '
+    + 'captures and generated images. Settings files hold the person\'s keys. A value only the person '
+    + 'has, such as a server or tunnel address, you ask them for. Never ask for a key or a '
+    + 'token in the chat: whatever is typed there goes into your context and to your model\'s '
+    + 'provider. Say which one is missing; the person sets it in Helper themselves. Helper\'s '
+    + 'code and settings are open to you only when the person asked you to work on them.';
 
 /**
  * Pick the protocol version to answer with.
