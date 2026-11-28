@@ -301,15 +301,26 @@ For automated scripts, CLI tools, and AI coding agents, the recommended discover
 order is:
 
 1. Check the `PHOTOSHOP_HELPER_LOCAL_API_TOKEN` environment variable.
-2. Fall back to prompting the user or reading from user settings.
+2. Otherwise stop and ask the user to put the token into the environment, then restart
+   the client. On Windows: tray menu → **Access Tokens → Save Token to User
+   Environment...**. On macOS that command is not available: the user copies the token
+   with **Copy Local API Token** and sets the variable for the client (for example, an
+   `export PHOTOSHOP_HELPER_LOCAL_API_TOKEN=...` line in `~/.zshrc`). An AI agent must
+   not ask for the token in its chat — that puts the secret into the model's context —
+   and must not read it, or anything else, from Helper's settings files.
 
 ```python
 # Python client discovery example:
 import os
+import sys
 
 token = os.environ.get("PHOTOSHOP_HELPER_LOCAL_API_TOKEN")
 if not token:
-    token = input("Enter Photoshop Helper Local API token (or export via tray): ").strip()
+    sys.exit(
+        "PHOTOSHOP_HELPER_LOCAL_API_TOKEN is not set. Windows: tray menu -> Access Tokens -> "
+        "Save Token to User Environment..., then restart this terminal. macOS: copy the token "
+        "with Copy Local API Token and export the variable in your shell profile."
+    )
 ```
 
 This token is intentionally separate from the one paired into the Photoshop plugin (used
@@ -633,10 +644,10 @@ $generationRequest = @{
     }
 } | ConvertTo-Json -Depth 10
 
-# Discover token from environment or use direct value
+# The token comes from the environment only; never paste it into a script
 $token = $env:PHOTOSHOP_HELPER_LOCAL_API_TOKEN
 if (-not $token) {
-    $token = 'your-token' # Or copy from tray: Access Tokens -> Copy Local API Token
+    throw 'PHOTOSHOP_HELPER_LOCAL_API_TOKEN is not set. Tray menu -> Access Tokens -> Save Token to User Environment..., then restart this terminal.'
 }
 
 $authHeaders = @{ Authorization = "Bearer $token" }
@@ -662,8 +673,9 @@ if ($result.status -eq 'failed') {
 $result.outputPaths
 ```
 
-Replace `your-token` with the value copied from the tray menu (**Access Tokens → Copy
-Local API Token**), exported to your environment (**Access Tokens → Save Token to User Environment...**),
-or with your pinned `PHOTOSHOP_HELPER_LOCAL_API_TOKEN` if configured in `.env`.
+The script reads the token from `PHOTOSHOP_HELPER_LOCAL_API_TOKEN`. Set it with **Access
+Tokens → Save Token to User Environment...** in the tray menu (Windows), or copy the token
+with **Copy Local API Token** and set the variable yourself. If you pinned the token in
+`.env`, put the same value into the variable.
 
 
