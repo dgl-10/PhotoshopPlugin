@@ -887,8 +887,10 @@
             "supports_negative_prompt": false,
             "english_only": false,
             "mask_handling": {
-                "supported": false,
-                "required": false
+                "supported": true,
+                "required": false,
+                "type": "first_referential",
+                "field_name": "image"
             },
             "allowed_aspect_ratios": [
                 "16:9",

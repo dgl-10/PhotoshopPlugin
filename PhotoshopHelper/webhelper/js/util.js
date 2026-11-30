@@ -6,6 +6,35 @@ export const ALL_ASPECT_RATIOS = [
     '4:5', '3:4', '2:3', '9:16', '1:2', '9:21'
 ];
 
+/**
+ * Format actual pixel dimensions using only the global ALL_ASPECT_RATIOS list.
+ * Exact matches keep the list's canonical label; all other dimensions use the
+ * closest listed ratio with a tilde, even when their reduced fraction is simple.
+ *
+ * @param {number} width - Original image width in pixels.
+ * @param {number} height - Original image height in pixels.
+ * @returns {string|null} Exact/approximate ratio, or null until valid dimensions exist.
+ */
+export function imageAspectRatioLabel(width, height) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return null;
+
+    // Preserve the established absolute-distance comparison and list-order tie breaking.
+    const actual = width / height;
+    let closest = null;
+    let minDifference = Infinity;
+    for (const ratio of ALL_ASPECT_RATIOS) {
+        const [w, h] = ratio.split(':').map(Number);
+        // Cross multiplication identifies exact pixel ratios without floating-point rounding.
+        if (width * h === height * w) return ratio;
+        const difference = Math.abs(actual - w / h);
+        if (difference < minDifference) {
+            minDifference = difference;
+            closest = ratio;
+        }
+    }
+    return closest ? `~${closest}` : null;
+}
+
 export const IMPLEMENTED_GENERATION_MODES = Object.freeze(['t2i', 'i2i']);
 
 export const TASK_COLORS = [
