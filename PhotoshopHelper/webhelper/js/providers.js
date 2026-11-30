@@ -359,6 +359,51 @@ export function collectGenerateParams(provider, formState, root) {
     return finalParams;
 }
 
+/** Prompt text belongs to the current task, not to a remembered provider choice. */
+function isRecentProviderParam(param) {
+    return !NON_SHARED_ALIASES.has(param.alias) && !NON_SHARED_ALIASES.has(param.name);
+}
+
+/**
+ * Snapshot only declared provider controls, using their UI values so dropdown aliases
+ * round-trip correctly. Do not copy the task form, references, masks, or prompt text.
+ */
+export function captureRecentProviderSettings(provider, formState, root) {
+    return Object.fromEntries((provider.parameters || []).filter(isRecentProviderParam).flatMap(param => {
+        const value = readParamValueFromDom(root, param, formState);
+        const valid = typeof value === 'string' || typeof value === 'boolean'
+            || (typeof value === 'number' && Number.isFinite(value));
+        return valid ? [[param.name, value]] : [];
+    }));
+}
+
+/**
+ * Restore controls through the normal shared-state path, leaving both prompts intact.
+ * Ignore removed parameters after a provider catalog update instead of reviving old fields.
+ */
+export function restoreRecentProviderSettings(provider, settings, task, sharedState) {
+    for (const param of provider.parameters || []) {
+        if (!isRecentProviderParam(param) || !Object.hasOwn(settings, param.name)) continue;
+        applyParamValue(task, sharedState, provider.id, param.name, param.alias || '', settings[param.name]);
+    }
+}
+
+/** Provide readable saved choices beneath a recent provider's name. */
+export function recentProviderSettingsLabel(provider, settings) {
+    return (provider.parameters || []).filter(param => isRecentProviderParam(param)
+        && Object.hasOwn(settings, param.name)).map(param => {
+        const value = settings[param.name];
+        const option = param.type === 'dropdown' ? (param.options || []).find(option => {
+            const uiValue = typeof option === 'object' ? (option.alias || option.value) : option;
+            return String(uiValue) === String(value);
+        }) : null;
+        // Use visible option labels rather than internal API values or aliases.
+        const display = option && typeof option === 'object' ? (option.label || option.value)
+            : typeof value === 'boolean' ? (value ? 'On' : 'Off') : value;
+        return `${param.label || param.name}: ${display}`;
+    }).join(' · ');
+}
+
 function coerceGenerateParam(param, value) {
     if (param.type === 'slider' || param.type === 'number' || param.type === 'integer') return Number(value);
     if (param.type === 'boolean' || param.type === 'checkbox') return value === 'true' || value === true;

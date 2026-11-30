@@ -304,6 +304,14 @@ export function bindStrip(container, options) {
             };
             const drop = (e) => {
                 const raw = e.dataTransfer.getData('text/plain');
+                // Only task references have prompt tags. Stage images, generated results and
+                // sources carry internal transport tokens that the browser must not insert.
+                // Keep these drops local so parent handlers cannot reinterpret them either.
+                if (/^(?:glb|res|src):/.test(raw)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
                 if (!raw || !raw.startsWith(`${payloadPrefix}:`)) return;
                 e.preventDefault();
                 const idx = parseInt(raw.slice(payloadPrefix.length + 1), 10);

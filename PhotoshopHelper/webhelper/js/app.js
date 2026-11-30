@@ -18,6 +18,7 @@ import {
     filesToDataUrls,
     fileToDataUrl,
     getPreviewUrl,
+    imageAspectRatioLabel,
     readStorageJson,
     resultImageUrl,
     shortTaskId,
@@ -27,6 +28,7 @@ import {
 } from './util.js';
 
 const DEFAULT_NUM_IMAGES = 1;
+const MAX_RECENT_PROVIDERS = 7;
 
 function errorMessageHtml(message) {
     const text = message || 'Unknown error';
@@ -61,17 +63,29 @@ class App {
         this.sharedState = P.createSharedState(DEFAULT_NUM_IMAGES);
         this.colorIndex = 0;
         this.favs = new Set(readStorageJson(STORAGE_FAVS, []));
+        // Recents belong to this page instance, just like the in-memory provider settings.
+        this.recents = [];
+        try {
+            // Remove history left by the earlier persistent implementation without restoring it.
+            localStorage.removeItem('wh_v2_recents');
+        } catch {
+            // Recents still work when browser storage is unavailable.
+        }
         const savedCombo = readStorageJson(STORAGE_COMBO, {});
         this.combo = {
             query: '',
             tags: { provider: [], family: [], other: [] },
             favOnly: false,
-            sort: 'name',
             providerId: '',
-            ...savedCombo
+            ...savedCombo,
+            // Start a new session in the normal list instead of an empty Recents view.
+            recentOnly: false
         };
         this.combo.tags = this.normalizeComboTags(this.combo.tags);
+        // The obsolete Name/Tag control no longer determines the normal list's ordering.
+        delete this.combo.sort;
         this.comboOpen = false;
+        this.comboPositionFrame = null;
         this.pollTimer = null;
         this.stripCleanups = [];
         this.appEl = document.getElementById('app');
@@ -87,6 +101,13 @@ class App {
         this.fileTask = document.getElementById('file-task');
         this.fileRefs = document.getElementById('file-refs');
         this.fileStage = document.getElementById('file-stage');
+        // Results and Full Size share one comparison preference for the current page session.
+        // Each result still supplies its own immutable source captured at generation time.
+        this.sourceOverlay = { enabled: false, opacity: 50 };
+        // A failed source is unavailable only for results using that URL, never for the whole list.
+        this.failedOverlaySources = new Set();
+        // Measure each original source once; explicit aspect choices need its intrinsic ratio.
+        this.comparisonSourceSizes = new Map();
         this.viewerState = {
             open: false,
             index: 0,
@@ -99,7 +120,8 @@ class App {
             touchStartX: 0,
             touchStartY: 0,
             lastTap: 0,
-            token: 0
+            token: 0,
+            overlaySource: null
         };
         this.previewMaxH = readStorageJson(STORAGE_PREVIEW_H, 380);
         document.documentElement.style.setProperty('--preview-max-h', `${this.previewMaxH}px`);
@@ -126,11 +148,24 @@ class App {
     }
 
     persistCombo() {
-        writeStorageJson(STORAGE_COMBO, this.combo);
+        // The Recents toggle is session-only; normal provider-list preferences still persist.
+        const savedCombo = { ...this.combo };
+        delete savedCombo.recentOnly;
+        writeStorageJson(STORAGE_COMBO, savedCombo);
     }
 
     persistFavs() {
         writeStorageJson(STORAGE_FAVS, [...this.favs]);
+    }
+
+    /** Record a submitted request immediately, even if the provider later returns an error. */
+    rememberProvider(provider, task) {
+        const entry = {
+            providerId: provider.id,
+            settings: P.captureRecentProviderSettings(provider, task.state.formState, this.paneSource)
+        };
+        this.recents = [entry, ...this.recents.filter(recent => recent.providerId !== provider.id)]
+            .slice(0, MAX_RECENT_PROVIDERS);
     }
 
     toast(msg, type = 'error') {
@@ -173,6 +208,16 @@ class App {
 
     bindShell() {
         this.mountViewer();
+        // Observe only result images and their stages, never the absolutely positioned sources.
+        // Rebuilding the cards reconnects these observations without retaining detached images.
+        this.resultsResizeObserver = new ResizeObserver(() => this.syncResultsOverlayGeometry());
+        this.paneResults.addEventListener('load', (e) => {
+            if (e.target.matches('.result-image, .result-source-overlay')) this.syncResultsOverlayGeometry();
+        }, true);
+        this.paneResults.addEventListener('error', (e) => {
+            if (!e.target.matches('.result-source-overlay')) return;
+            this.handleSourceOverlayError(e.target);
+        }, true);
         this.paneResults.addEventListener('click', (e) => this.onResultsClick(e));
         this.paneResults.addEventListener('dblclick', (e) => {
             const card = e.target.closest('[data-card]');
@@ -246,6 +291,14 @@ class App {
             // same as dropping on the results pane.
             if (e.target.closest('#pane-source') && this.task()) return;
             e.preventDefault();
+            // Ordinary Stage drags carry image data instead of File objects. On Results they
+            // create an independent task through the same API path as an external image drop.
+            const stageToken = e.dataTransfer?.getData('text/plain').match(/^glb:(\d+)$/);
+            if (stageToken && e.target.closest('#pane-results')) {
+                const image = e.dataTransfer.getData('wh/ref-image') || this.globalImages[Number(stageToken[1])];
+                if (image) this.createImageTask(image);
+                return;
+            }
             if (e.dataTransfer?.files?.length) this.processExternalFiles(e.dataTransfer.files);
         });
 
@@ -264,10 +317,21 @@ class App {
         document.addEventListener('click', (e) => {
             if (this.comboOpen && !e.target.closest('.combo')) {
                 this.comboOpen = false;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             }
         });
+
+        // Keep an open popup anchored when the page, source pane, or mobile keyboard moves.
+        window.addEventListener('resize', () => this.scheduleComboPosition());
+        document.addEventListener('scroll', (e) => {
+            // Scrolling the popup's own lists must not move the popup or its parent pane.
+            if (e.target instanceof Element && e.target.closest('.combo-panel')) return;
+            this.scheduleComboPosition();
+        }, true);
+        window.visualViewport?.addEventListener('resize', () => this.scheduleComboPosition());
+        window.visualViewport?.addEventListener('scroll', () => this.scheduleComboPosition());
+        document.fonts?.addEventListener('loadingdone', () => this.scheduleComboPosition());
 
         this.stageEl.addEventListener('dragover', (e) => {
             const types = [...(e.dataTransfer?.types || [])];
@@ -383,6 +447,16 @@ class App {
         }
     }
 
+    /** Create and activate an image task identically for uploaded files and Stage copies. */
+    async createImageTask(image) {
+        try {
+            await api.createTask({ image, threadId: this.env.threadId });
+            await this.pollOnce();
+        } catch (err) {
+            this.toast('Error creating task: ' + err.message);
+        }
+    }
+
     async processExternalFiles(fileList) {
         const file = Array.from(fileList || []).find((f) => f.type && f.type.startsWith('image/'));
         if (!file) {
@@ -391,8 +465,7 @@ class App {
         }
         try {
             const image = await fileToDataUrl(file);
-            await api.createTask({ image, threadId: this.env.threadId });
-            await this.pollOnce();
+            await this.createImageTask(image);
         } catch (err) {
             this.toast('Error creating task: ' + err.message);
         }
@@ -572,13 +645,21 @@ class App {
 
     filteredProviders(task) {
         const mode = task ? P.effectiveGenerationMode(task) : 't2i';
-        let list = this.providers.slice();
+        // Recents are usage history, so every normal-list filter and sort is bypassed.
+        // Keep those preferences untouched so leaving Recents restores the normal view.
+        if (this.combo.recentOnly) {
+            return this.recents.flatMap(recent => {
+                const p = this.providers.find(provider => provider.id === recent.providerId);
+                return p ? [{ p, recent, available: !task || P.providerSupportsMode(p, mode) }] : [];
+            });
+        }
+        let list = this.providers.map(p => ({ p }));
         const q = String(this.combo.query || '').trim().toLowerCase();
         const tagsState = this.normalizeComboTags(this.combo.tags);
 
-        if (this.combo.favOnly) list = list.filter((p) => this.favs.has(p.id));
+        if (this.combo.favOnly) list = list.filter(({ p }) => this.favs.has(p.id));
         if (q) {
-            list = list.filter((p) => (`${p.name} ${p.id} ${P.providerTags(p).join(' ')}`).toLowerCase().includes(q));
+            list = list.filter(({ p }) => (`${p.name} ${p.id} ${P.providerTags(p).join(' ')}`).toLowerCase().includes(q));
         }
 
         const selProviders = tagsState.provider;
@@ -586,7 +667,7 @@ class App {
         const selOther = tagsState.other;
 
         if (selProviders.length || selFamilies.length || selOther.length) {
-            list = list.filter((p) => {
+            list = list.filter(({ p }) => {
                 const cat = P.providerCategorizedTags(p);
                 // OR within each group; AND across active groups
                 const matchProvider = selProviders.length === 0 || selProviders.some((t) => cat.provider.includes(t));
@@ -597,14 +678,8 @@ class App {
         }
 
         const favRank = (p) => (this.favs.has(p.id) ? 0 : 1);
-        if (this.combo.sort === 'tag') {
-            list.sort((a, b) => favRank(a) - favRank(b)
-                || (P.providerTags(a)[0] || '').localeCompare(P.providerTags(b)[0] || '')
-                || a.name.localeCompare(b.name));
-        } else {
-            list.sort((a, b) => favRank(a) - favRank(b) || a.name.localeCompare(b.name));
-        }
-        return list.map((p) => ({ p, available: !task || P.providerSupportsMode(p, mode) }));
+        list.sort(({ p: a }, { p: b }) => favRank(a) - favRank(b) || a.name.localeCompare(b.name));
+        return list.map(row => ({ ...row, available: !task || P.providerSupportsMode(row.p, mode) }));
     }
 
     renderCombo(task, provider) {
@@ -634,19 +709,21 @@ class App {
             renderTagRow('other', 'Other', catTags.other)
         ].filter(Boolean).join('');
 
-        const items = rows.map(({ p, available }) => {
+        const items = rows.map(({ p, recent, available }) => {
             const isOn = task.state.selectedProviderId === p.id;
             const fav = this.favs.has(p.id);
             const pTags = P.providerTags(p).join(' · ');
             const suffix = available ? '' : ` · unavailable for ${P.effectiveGenerationMode(task).toUpperCase()}`;
+            const settingsLabel = recent ? P.recentProviderSettingsLabel(p, recent.settings) : '';
             return `<li class="combo-item ${isOn ? 'is-on' : ''} ${available ? '' : 'is-off'}" data-provider="${escapeHtml(p.id)}" data-available="${available ? '1' : '0'}">
                 <button type="button" class="star-btn ${fav ? 'on' : ''}" data-star="${escapeHtml(p.id)}" aria-label="Favorite">★</button>
                 <div class="meta">
                     <div class="title">${escapeHtml(p.name)}</div>
+                    ${settingsLabel ? `<div class="sub recent-settings" title="${escapeHtml(settingsLabel)}">${escapeHtml(settingsLabel)}</div>` : ''}
                     <div class="sub">${escapeHtml(pTags)}${escapeHtml(suffix)}</div>
                 </div>
             </li>`;
-        }).join('') || `<li class="combo-item"><div class="meta"><div class="sub">No models match.</div></div></li>`;
+        }).join('') || `<li class="combo-item"><div class="meta"><div class="sub">${this.combo.recentOnly && !this.recents.length ? 'No recent providers yet. Generate to add one.' : 'No models match.'}</div></div></li>`;
 
         return `
             <div class="combo ${this.comboOpen ? 'open' : ''}" id="provider-combo">
@@ -655,15 +732,12 @@ class App {
                     ${starred ? '<span class="star">★</span>' : ''}
                 </button>
                 <div class="combo-panel">
-                    <div class="combo-tools">
-                        <input type="search" id="combo-query" placeholder="Filter…" value="${escapeHtml(this.combo.query || '')}">
-                        <label class="check"><input type="checkbox" id="combo-favs" ${this.combo.favOnly ? 'checked' : ''}> Fav</label>
-                        <select id="combo-sort" class="select" style="height:28px;padding:0 4px;">
-                            <option value="name" ${this.combo.sort === 'name' ? 'selected' : ''}>Name</option>
-                            <option value="tag" ${this.combo.sort === 'tag' ? 'selected' : ''}>Tag</option>
-                        </select>
+                    <div class="combo-tools ${this.combo.recentOnly ? 'is-recents' : ''}">
+                        ${this.combo.recentOnly ? '' : `<input type="search" id="combo-query" placeholder="Filter…" value="${escapeHtml(this.combo.query || '')}">
+                        <label class="check"><input type="checkbox" id="combo-favs" ${this.combo.favOnly ? 'checked' : ''}> Fav</label>`}
+                        <label class="check"><input type="checkbox" id="combo-recents" ${this.combo.recentOnly ? 'checked' : ''}> Recents</label>
                     </div>
-                    ${tagRowsHtml ? `<div class="combo-tags">${tagRowsHtml}</div>` : ''}
+                    ${!this.combo.recentOnly && tagRowsHtml ? `<div class="combo-tags">${tagRowsHtml}</div>` : ''}
                     <ul class="combo-list">${items}</ul>
                 </div>
             </div>
@@ -712,7 +786,14 @@ class App {
         return html;
     }
 
-    renderSource() {
+    renderSource(preserveScroll = false) {
+        // Combo interactions rebuild this pane; retain its scroll position while doing so.
+        const scrollTop = preserveScroll ? this.paneSource.querySelector('.source-scroll')?.scrollTop || 0 : 0;
+        // Restore the focused search before positioning its replacement popup. Otherwise filtering
+        // while the keyboard covers the trigger would look like an unfocused, detached popup.
+        const focusedQuery = preserveScroll && this.comboOpen && document.activeElement?.id === 'combo-query'
+            ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd }
+            : null;
         const task = this.task();
         if (!task) {
             this.paneSource.innerHTML = `
@@ -852,6 +933,12 @@ class App {
                 </div>
             </div>
         `;
+        if (preserveScroll) this.paneSource.querySelector('.source-scroll').scrollTop = scrollTop;
+        if (focusedQuery) {
+            const query = this.paneSource.querySelector('#combo-query');
+            query?.focus({ preventScroll: true });
+            query?.setSelectionRange(focusedQuery.start, focusedQuery.end);
+        }
         this.bindSourceEvents(task);
     }
 
@@ -1035,6 +1122,8 @@ class App {
 
         const srcImg = this.paneSource.querySelector('#source-img');
         if (srcImg) {
+            // A late source-image load can shift the combo button without resizing the window.
+            srcImg.addEventListener('load', () => this.scheduleComboPosition());
             srcImg.addEventListener('mousedown', () => { this.ensureSourceData(task).catch(() => { }); });
             srcImg.addEventListener('dragstart', (e) => {
                 e.dataTransfer.setData('text/plain', `src:${task.id}`);
@@ -1155,6 +1244,73 @@ class App {
         }
     }
 
+    /** Coalesce viewport and scrolling events into a single layout measurement per frame. */
+    scheduleComboPosition() {
+        if (!this.comboOpen || this.comboPositionFrame !== null) return;
+        this.comboPositionFrame = requestAnimationFrame(() => {
+            this.comboPositionFrame = null;
+            this.positionProviderCombo();
+        });
+    }
+
+    /**
+     * Place the entire popup in the visible viewport without enlarging the source scroller.
+     * Prefer the normal position below the button, then above, and shrink its internal lists
+     * when neither side can hold the popup at its natural height.
+     */
+    positionProviderCombo() {
+        if (!this.comboOpen) return;
+        const combo = this.paneSource.querySelector('#provider-combo');
+        const trigger = combo?.querySelector('#combo-trigger');
+        const panel = combo?.querySelector('.combo-panel');
+        if (!trigger || !panel) return;
+
+        // Visual viewport bounds also account for a phone's on-screen keyboard and zoom.
+        const viewport = window.visualViewport;
+        const margin = 8;
+        const gap = 4;
+        const left = (viewport?.offsetLeft || 0) + margin;
+        const top = (viewport?.offsetTop || 0) + margin;
+        const width = Math.max(1, (viewport?.width || window.innerWidth) - margin * 2);
+        const height = Math.max(1, (viewport?.height || window.innerHeight) - margin * 2);
+        const right = left + width;
+        const bottom = top + height;
+        const anchor = trigger.getBoundingClientRect();
+        const scroller = combo.closest('.source-scroll')?.getBoundingClientRect();
+        const editingSearch = panel.querySelector('#combo-query') === document.activeElement;
+
+        // A keyboard can hide the trigger while search remains usable above it. Keep editing
+        // alive in that case, but still close an unfocused popup when its trigger scrolls away.
+        if (!editingSearch && (anchor.bottom <= Math.max(top, scroller?.top ?? top)
+            || anchor.top >= Math.min(bottom, scroller?.bottom ?? bottom))) {
+            this.comboOpen = false;
+            this.renderSource(true);
+            this.bindDnd();
+            return;
+        }
+
+        panel.style.width = `${Math.min(anchor.width, width)}px`;
+        panel.style.left = `${Math.max(left, Math.min(anchor.left, right - Math.min(anchor.width, width)))}px`;
+        // Reset the previous cap before measuring a filtered or resized popup's natural height.
+        panel.style.maxHeight = 'none';
+        const naturalHeight = panel.getBoundingClientRect().height;
+        // An occluded trigger may sit beyond either viewport edge. Cap both candidate spaces
+        // to the visible area so even a focused popup cannot extend behind the keyboard.
+        const below = Math.max(0, bottom - Math.max(top, anchor.bottom + gap));
+        const above = Math.max(0, Math.min(bottom, anchor.top - gap) - top);
+        const openBelow = below >= naturalHeight || below >= above;
+        let available = openBelow ? below : above;
+        let panelTop = openBelow ? anchor.bottom + gap : anchor.top - gap - Math.min(naturalHeight, above);
+
+        // In a very short viewport, allow overlap with the button to keep controls usable.
+        if (available < Math.min(160, height)) {
+            available = height;
+            panelTop = Math.max(top, Math.min(anchor.bottom + gap, bottom - Math.min(naturalHeight, height)));
+        }
+        panel.style.maxHeight = `${available}px`;
+        panel.style.top = `${Math.max(top, Math.min(panelTop, bottom - Math.min(naturalHeight, available)))}px`;
+    }
+
     bindCombo(task) {
         const combo = this.paneSource.querySelector('#provider-combo');
         if (!combo) return;
@@ -1162,7 +1318,7 @@ class App {
         trigger.onclick = (e) => {
             e.stopPropagation();
             this.comboOpen = !this.comboOpen;
-            this.renderSource();
+            this.renderSource(true);
             this.bindDnd();
         };
         const query = combo.querySelector('#combo-query');
@@ -1171,13 +1327,8 @@ class App {
                 this.combo.query = query.value;
                 this.persistCombo();
                 this.comboOpen = true;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
-                const again = this.paneSource.querySelector('#combo-query');
-                if (again) {
-                    again.focus();
-                    again.setSelectionRange(again.value.length, again.value.length);
-                }
             });
         }
         const favOnly = combo.querySelector('#combo-favs');
@@ -1186,17 +1337,17 @@ class App {
                 this.combo.favOnly = favOnly.checked;
                 this.persistCombo();
                 this.comboOpen = true;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             };
         }
-        const sort = combo.querySelector('#combo-sort');
-        if (sort) {
-            sort.onchange = () => {
-                this.combo.sort = sort.value;
+        const recents = combo.querySelector('#combo-recents');
+        if (recents) {
+            recents.onchange = () => {
+                this.combo.recentOnly = recents.checked;
                 this.persistCombo();
                 this.comboOpen = true;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             };
         }
@@ -1213,7 +1364,7 @@ class App {
                 this.combo.tags = tagsState;
                 this.persistCombo();
                 this.comboOpen = true;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             };
         });
@@ -1225,7 +1376,7 @@ class App {
                 else this.favs.add(id);
                 this.persistFavs();
                 this.comboOpen = true;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             };
         });
@@ -1234,13 +1385,19 @@ class App {
                 if (e.target.closest('[data-star]')) return;
                 if (row.dataset.available !== '1') return;
                 task.state.selectedProviderId = row.dataset.provider;
+                if (this.combo.recentOnly) {
+                    const recent = this.recents.find(entry => entry.providerId === row.dataset.provider);
+                    const provider = this.provider(task);
+                    if (recent && provider) P.restoreRecentProviderSettings(provider, recent.settings, task, this.sharedState);
+                }
                 this.combo.providerId = row.dataset.provider;
                 this.persistCombo();
                 this.comboOpen = false;
-                this.renderSource();
+                this.renderSource(true);
                 this.bindDnd();
             };
         });
+        this.positionProviderCombo();
     }
 
     onResultsClick(e) {
@@ -1274,7 +1431,14 @@ class App {
         const paramsToggle = e.target.closest('[data-params-toggle]');
         if (paramsToggle) {
             const card = paramsToggle.closest('[data-card]');
-            if (card) card.classList.toggle('params-open');
+            if (card) {
+                // Keep the disclosure state and its accessible name in sync with the panel.
+                const expanded = card.classList.toggle('params-open');
+                const label = expanded ? 'Hide info' : 'Show info';
+                paramsToggle.setAttribute('aria-expanded', String(expanded));
+                paramsToggle.setAttribute('aria-label', label);
+                paramsToggle.title = label;
+            }
             return;
         }
         const card = e.target.closest('[data-card]');
@@ -1290,6 +1454,11 @@ class App {
                 this.closeViewer();
                 return;
             }
+            // Text fields retain all typing. A range retains native adjustment keys while
+            // still allowing the viewer's F/1 scale shortcuts after opacity was changed.
+            const onRange = e.target.matches('input[type="range"]');
+            if (!onRange && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+            if (onRange && e.key.startsWith('Arrow')) return;
             if (e.key === 'ArrowLeft') {
                 e.preventDefault();
                 this.viewerNav(-1);
@@ -1307,6 +1476,14 @@ class App {
             }
             return;
         }
+        if (this.comboOpen && e.key === 'Escape') {
+            e.preventDefault();
+            this.comboOpen = false;
+            this.renderSource(true);
+            this.bindDnd();
+            this.paneSource.querySelector('#combo-trigger')?.focus({ preventScroll: true });
+            return;
+        }
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
         if (e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (this.comboOpen) return;
@@ -1319,8 +1496,230 @@ class App {
         this.selectResult(next);
     }
 
+    /** Build identical comparison controls for the gallery and the Full Size toolbar. */
+    sourceOverlayControlsHtml(prefix, extraClass = '') {
+        return `<fieldset class="source-overlay-controls ${extraClass}" id="${prefix}-overlay-controls" aria-label="Source overlay controls" disabled>
+            <button class="btn btn-sm source-overlay-btn" id="${prefix}-btn-overlay" type="button" aria-pressed="false" title="Overlay the source image">Source overlay</button>
+            <label class="source-overlay-opacity" title="Source overlay opacity">
+                <span>Opacity</span>
+                <input id="${prefix}-overlay-opacity" type="range" min="0" max="100" value="50" aria-label="Source overlay opacity" disabled>
+                <output id="${prefix}-overlay-value" for="${prefix}-overlay-opacity">50%</output>
+            </label>
+        </fieldset>`;
+    }
+
+    /** Both sets of controls edit the same state without rebuilding or reloading the cards. */
+    bindSourceOverlayControls(prefix) {
+        const controls = document.getElementById(`${prefix}-overlay-controls`);
+        const range = document.getElementById(`${prefix}-overlay-opacity`);
+        document.getElementById(`${prefix}-btn-overlay`).onclick = () => {
+            if (controls.disabled) return;
+            this.sourceOverlay.enabled = !this.sourceOverlay.enabled;
+            this.updateSourceOverlay();
+        };
+        range.oninput = () => {
+            this.sourceOverlay.opacity = Number(range.value);
+            this.updateSourceOverlay();
+        };
+    }
+
+    /** Availability is local to each surface; the saved toggle and opacity remain shared. */
+    updateSourceOverlayControls(prefix, available, unavailableReason = "Source overlay requires an input image. Use Match Input or the input image's aspect ratio.") {
+        const controls = document.getElementById(`${prefix}-overlay-controls`);
+        if (!controls) return;
+        const enabled = available && this.sourceOverlay.enabled;
+        controls.disabled = !available;
+        controls.title = available ? '' : unavailableReason;
+        document.getElementById(`${prefix}-btn-overlay`).setAttribute('aria-pressed', String(enabled));
+        const range = document.getElementById(`${prefix}-overlay-opacity`);
+        range.disabled = !enabled;
+        range.value = String(this.sourceOverlay.opacity);
+        document.getElementById(`${prefix}-overlay-value`).value = `${this.sourceOverlay.opacity}%`;
+    }
+
+    updateSourceOverlay() {
+        this.updateResultsOverlay();
+        if (this.viewerState.open) this.updateViewerOverlay();
+    }
+
+    /**
+     * Resolve comparison from the saved source and requested ratio, never the current form.
+     * Match Input remains immediately eligible. Explicit ratios use the same global-list
+     * classification as Info; exact and approximate labels such as "16:9" and "~16:9"
+     * represent the same aspect for overlay availability.
+     */
+    comparisonSource(res) {
+        const source = res?._comparisonSource;
+        if (!source || this.failedOverlaySources.has(source)) return null;
+        const aspect = res._comparisonAspectRatio;
+        if (!aspect) return source;
+        const ratio = String(aspect).trim().replace(/^~\s*/, '').match(/^([1-9]\d*):([1-9]\d*)$/);
+        if (!ratio) return null;
+        const [width, height] = ratio.slice(1).map(Number);
+        if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return null;
+        const size = this.measureComparisonSource(source);
+        // Normalize both sides through the established list, preserving equivalent fractions
+        // and orientation while ignoring only the exact/approximate distinction shown by Info.
+        const actual = imageAspectRatioLabel(size.width, size.height)?.replace(/^~/, '');
+        const requested = imageAspectRatioLabel(width, height)?.replace(/^~/, '');
+        return actual && actual === requested ? source : null;
+    }
+
+    /**
+     * Load original dimensions in the background without delaying the generation request.
+     * A shared cache covers batches and repeat requests using the same source. Once metadata
+     * arrives, refresh controls and markers in place so selection and scrolling stay intact.
+     */
+    measureComparisonSource(source) {
+        const cached = this.comparisonSourceSizes.get(source);
+        if (cached) return cached;
+        const size = { width: 0, height: 0 };
+        this.comparisonSourceSizes.set(source, size);
+        const image = new Image();
+        image.onload = () => {
+            size.width = image.naturalWidth;
+            size.height = image.naturalHeight;
+            this.updateSourceOverlay();
+        };
+        image.onerror = () => this.handleSourceOverlayError(image);
+        // Never substitute filePreview: its resized pixels are not the source's dimensions.
+        image.src = source;
+        return size;
+    }
+
+    /** Suppress only the failed URL and report it once, even if several cards share its source. */
+    handleSourceOverlayError(image) {
+        const source = image.getAttribute('src');
+        // A queued error from a previous request must not invalidate a new or cleared source.
+        if (!source || !image.complete || image.naturalWidth || this.failedOverlaySources.has(source)) return;
+        this.failedOverlaySources.add(source);
+        this.updateSourceOverlay();
+        this.toast('Could not load the source image for comparison.');
+    }
+
+    /** Keep the single toolbar outside the horizontally scrolling card layer. */
+    resultsGalleryHtml(cards = '', thumbs = '') {
+        return `<div class="results-gallery">
+            <div class="carousel" id="carousel">${cards}</div>
+            ${this.sourceOverlayControlsHtml('results', 'results-overlay-controls')}
+        </div><div class="film" id="film" data-task-id="${escapeHtml(this.activeId || '')}">${thumbs}</div>`;
+    }
+
+    /** Remember the user's thumbnail position before appending or rebuilding the strip. */
+    captureFilmScroll() {
+        const film = this.paneResults.querySelector('#film');
+        if (!film) return null;
+        const remaining = film.scrollWidth - film.clientWidth - film.scrollLeft;
+        return {
+            taskId: film.dataset.taskId,
+            left: film.scrollLeft,
+            count: film.childElementCount,
+            // Follow when the visible right edge is within the last 10% of the content.
+            // A strip without overflow also follows as soon as new thumbnails make it scrollable.
+            nearEnd: remaining <= Math.max(1, film.scrollWidth * 0.1)
+        };
+    }
+
+    /** Reveal new thumbnails only for a user already following the end of this task's strip. */
+    restoreFilmScroll(previous) {
+        const film = this.paneResults.querySelector('#film');
+        if (!previous || !film || previous.taskId !== film.dataset.taskId) return;
+        const added = film.childElementCount > previous.count;
+        // Set the position after layout, without a smooth animation that could lag behind a batch.
+        // Replacing a pending slot preserves manual scrolling because its thumbnail count is unchanged.
+        film.scrollLeft = added && previous.nearEnd ? film.scrollWidth : previous.left;
+    }
+
+    /** Reconnect geometry tracking after complete renders and incremental card replacement. */
+    refreshResultsOverlay() {
+        this.resultsResizeObserver.disconnect();
+        this.paneResults.querySelectorAll('.result-image').forEach(image => {
+            this.resultsResizeObserver.observe(image);
+            this.resultsResizeObserver.observe(image.parentElement);
+        });
+        this.bindSourceOverlayControls('results');
+        this.updateResultsOverlay();
+    }
+
+    /** A mixed history stays controllable while at least one completed result supports comparison. */
+    updateResultsOverlay() {
+        const results = this.task()?.results || [];
+        const available = results.some(res => res.image && this.comparisonSource(res) && res.status !== 'error' && res.status !== 'generating');
+        const hasFailedSource = results.some(res => this.failedOverlaySources.has(res._comparisonSource));
+        this.updateSourceOverlayControls('results', available, hasFailedSource
+            ? 'Source images could not be loaded.' : undefined);
+        this.paneResults.querySelectorAll('.result-source-overlay').forEach(source => {
+            const index = Number(source.closest('[data-card]').dataset.card);
+            const url = this.comparisonSource(results[index]);
+            if (this.sourceOverlay.enabled && url) {
+                // Defer loading until comparison is requested and keep the same image while sliding opacity.
+                if (source.getAttribute('src') !== url) source.src = url;
+            } else {
+                source.removeAttribute('src');
+            }
+        });
+        this.syncResultsOverlayGeometry();
+    }
+
+    /** Match each source to its own rendered image, including letterboxing and viewport resizing. */
+    syncResultsOverlayGeometry() {
+        // Metadata can wrap independently of the viewport width. Keep Info above its entire
+        // toolbar, including extra action rows, so the disclosure button remains reachable.
+        this.paneResults.querySelectorAll('.card-meta').forEach(meta => {
+            meta.closest('.card').style.setProperty('--card-meta-height', `${meta.getBoundingClientRect().height}px`);
+        });
+        this.paneResults.querySelectorAll('.result-source-overlay').forEach(source => {
+            const stage = source.parentElement;
+            const image = stage.querySelector('.result-image');
+            const visible = this.sourceOverlay.enabled && source.hasAttribute('src')
+                && source.complete && source.naturalWidth && image.complete && image.naturalWidth;
+            source.hidden = !visible;
+            const badge = stage.querySelector('.source-overlay-badge');
+            // An enabled comparison at zero opacity has no visible source to mark.
+            badge.hidden = !visible || this.sourceOverlay.opacity <= 0;
+            if (!visible) return;
+            const rect = image.getBoundingClientRect();
+            const stageRect = stage.getBoundingClientRect();
+            source.style.left = `${rect.left - stageRect.left}px`;
+            source.style.top = `${rect.top - stageRect.top}px`;
+            source.style.width = `${rect.width}px`;
+            source.style.height = `${rect.height}px`;
+            source.style.opacity = String(this.sourceOverlay.opacity / 100);
+            this.positionOverlayBadge(badge, rect, stageRect);
+        });
+        // Film markers report the same applied state as the corresponding image, including
+        // loading failures and zero opacity. Updating them in place preserves strip scrolling.
+        this.paneResults.querySelectorAll('#film .film-overlay-badge').forEach(marker => {
+            const index = marker.closest('[data-go]').dataset.go;
+            const imageBadge = this.paneResults.querySelector(`[data-card="${index}"] .source-overlay-badge`);
+            marker.hidden = !imageBadge || imageBadge.hidden;
+        });
+    }
+
+    /**
+     * Mark the lower-left corner of the image, rather than its surrounding letterbox.
+     * Clamp to the stage's visible image area so Full Size keeps the badge in view at 100%.
+     * The marker is independent of source opacity and never intercepts image gestures.
+     */
+    positionOverlayBadge(badge, imageRect, stageRect) {
+        if (badge.hidden) return;
+        const left = Math.max(imageRect.left, stageRect.left);
+        const right = Math.min(imageRect.right, stageRect.right);
+        const top = Math.max(imageRect.top, stageRect.top);
+        const bottom = Math.min(imageRect.bottom, stageRect.bottom);
+        if (right <= left || bottom <= top) {
+            badge.hidden = true;
+            return;
+        }
+        // CSS translates the marker upward by its own height from this bottom inset.
+        badge.style.left = `${left - stageRect.left + 9}px`;
+        badge.style.top = `${bottom - stageRect.top - 9}px`;
+    }
+
     renderResults() {
         const task = this.task();
+        const filmScroll = this.captureFilmScroll();
+        this.resultsResizeObserver.disconnect();
         if (!task || !task.results.length) {
             this.paneResults.innerHTML = `
                 <div class="empty-board">
@@ -1332,16 +1731,16 @@ class App {
         const isLocal = this.env.isLocal;
         const cards = task.results.map((res, i) => this.resultCard(res, i, i === task.selectedResult, isLocal)).join('');
         const thumbs = task.results.map((res, i) => this.filmThumb(res, i, i === task.selectedResult, isLocal)).join('');
-        this.paneResults.innerHTML = `
-            <div class="carousel" id="carousel">${cards}</div>
-            <div class="film" id="film">${thumbs}</div>
-        `;
+        this.paneResults.innerHTML = this.resultsGalleryHtml(cards, thumbs);
+        this.refreshResultsOverlay();
         this.scrollCarouselTo(task.selectedResult, 'auto');
+        this.restoreFilmScroll(filmScroll);
     }
 
     ensureCarousel() {
         if (this.paneResults.querySelector('#carousel')) return;
-        this.paneResults.innerHTML = `<div class="carousel" id="carousel"></div><div class="film" id="film"></div>`;
+        this.paneResults.innerHTML = this.resultsGalleryHtml();
+        this.refreshResultsOverlay();
     }
 
     htmlToElement(html) {
@@ -1352,14 +1751,23 @@ class App {
 
     filmThumb(res, index, active, isLocal) {
         const on = active ? 'on' : '';
+        const label = `View result ${index + 1}`;
         if (res.status === 'generating') {
-            return `<button type="button" class="${on}" data-go="${index}"><span class="ph">…</span></button>`;
+            return `<button type="button" class="${on}" data-go="${index}" aria-label="${label}"><span class="ph">…</span></button>`;
         }
         if (res.status === 'error') {
-            return `<button type="button" class="${on}" data-go="${index}"><span class="ph">!</span></button>`;
+            return `<button type="button" class="${on}" data-go="${index}" aria-label="${label}"><span class="ph">!</span></button>`;
         }
         const src = resultImageUrl(res.image, isLocal);
-        return `<button type="button" class="${on}" data-go="${index}"><img src="${src}" alt=""></button>`;
+        // Match the demo's compact layers mark without covering or intercepting the thumbnail.
+        // It starts hidden and is revealed only after the matching source overlay is displayed.
+        const overlayMark = res._comparisonSource ? `<span class="film-overlay-badge" role="img" aria-label="Source overlay applied" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m12 3 10 5-10 5L2 8Z"/>
+                <path d="m2 12 10 5 10-5M2 16l10 5 10-5"/>
+            </svg>
+        </span>` : '';
+        return `<button type="button" class="${on}" data-go="${index}" aria-label="${label}"><img src="${src}" alt="">${overlayMark}</button>`;
     }
 
     appendResultSlot(task, index, { reveal = true } = {}) {
@@ -1367,6 +1775,7 @@ class App {
         this.ensureCarousel();
         const carousel = document.getElementById('carousel');
         const film = document.getElementById('film');
+        const filmScroll = this.captureFilmScroll();
         const isLocal = this.env.isLocal;
         const active = index === task.selectedResult;
         const card = this.htmlToElement(this.resultCard(task.results[index], index, active, isLocal));
@@ -1374,9 +1783,11 @@ class App {
         if (reveal) card.classList.add('is-enter');
         carousel.appendChild(card);
         film.appendChild(thumb);
+        this.refreshResultsOverlay();
         if (this.viewerState?.open && this.activeId === task.id) {
             this.updateViewerUI();
         }
+        this.restoreFilmScroll(filmScroll);
     }
 
     patchResultSlot(task, index) {
@@ -1384,6 +1795,7 @@ class App {
         this.ensureCarousel();
         const carousel = document.getElementById('carousel');
         const film = document.getElementById('film');
+        const filmScroll = this.captureFilmScroll();
         let card = carousel.querySelector(`[data-card="${index}"]`);
         if (!card) {
             this.appendResultSlot(task, index, { reveal: false });
@@ -1395,7 +1807,7 @@ class App {
         const next = this.htmlToElement(this.resultCard(res, index, active, isLocal));
         card.className = next.className;
         card.innerHTML = next.innerHTML;
-        const img = card.querySelector('.card-stage img');
+        const img = card.querySelector('.result-image');
         if (img) img.classList.add('is-reveal');
         const thumb = film.querySelector(`[data-go="${index}"]`);
         const nextThumb = this.htmlToElement(this.filmThumb(res, index, active, isLocal));
@@ -1405,9 +1817,11 @@ class App {
         } else {
             film.appendChild(nextThumb);
         }
+        this.refreshResultsOverlay();
         if (this.viewerState?.open && this.activeId === task.id) {
             this.updateViewerUI();
         }
+        this.restoreFilmScroll(filmScroll);
     }
 
     highlightResult(index) {
@@ -1442,18 +1856,14 @@ class App {
     resultTitle(res) {
         const providerLabel = res.nice_name || res.providerId || 'Unknown';
         const aspect = res.aspect_ratio || (res.params ? 'Match Input' : '');
-        const dims = (res.width && res.height) ? `${res.width}×${res.height}` : '';
+        // The title describes the request; measured size and aspect belong in Info.
+        return aspect ? `${providerLabel} | Aspect: ${aspect}` : providerLabel;
+    }
 
-        let aspectPart = '';
-        if (aspect && dims) {
-            aspectPart = `Aspect: ${aspect} (${dims})`;
-        } else if (aspect) {
-            aspectPart = `Aspect: ${aspect}`;
-        } else if (dims) {
-            aspectPart = `${dims}`;
-        }
-
-        return aspectPart ? `${providerLabel} | ${aspectPart}` : providerLabel;
+    /** Keep the measured resolution and its aspect label together, including before load. */
+    resultDimensionsText(res) {
+        const aspect = imageAspectRatioLabel(res.width, res.height);
+        return aspect ? `Size: ${res.width}×${res.height} | Aspect: ${aspect}` : 'Size: — | Aspect: —';
     }
 
     ensureResultDimensions(res) {
@@ -1463,24 +1873,29 @@ class App {
             if (img.naturalWidth && img.naturalHeight) {
                 res.width = img.naturalWidth;
                 res.height = img.naturalHeight;
-                this.syncResultTitleUI(res);
+                this.syncResultInfoUI(res);
             }
         };
+        // Measure the original even when a remote result card displays filePreview.
         img.src = res.image;
     }
 
-    syncResultTitleUI(res) {
+    syncResultInfoUI(res) {
         const task = this.task();
         if (!task) return;
         const index = task.results.indexOf(res);
         if (index !== -1) {
             const title = this.resultTitle(res);
             const card = this.paneResults?.querySelector(`[data-card="${index}"]`);
-            const btn = card?.querySelector('.params-hit');
-            if (btn) {
-                btn.textContent = title;
-                btn.title = title;
+            // Only update the text label; the separate Info button keeps its icon and name.
+            const label = card?.querySelector('[data-result-title]');
+            if (label) {
+                label.textContent = title;
+                label.title = title;
             }
+            // Update just the size row, preserving an open panel's scroll and disclosure state.
+            const dimensions = card?.querySelector('[data-result-dimensions]');
+            if (dimensions) dimensions.textContent = this.resultDimensionsText(res);
             if (this.viewerState?.open && this.viewerState.index === index && this.viewerInfo) {
                 this.viewerInfo.textContent = title;
                 this.viewerInfo.title = title;
@@ -1488,9 +1903,40 @@ class App {
         }
     }
 
-    resultParamsPre(res) {
-        if (!res.params) return '';
-        return `<pre class="card-params-json">${escapeHtml(JSON.stringify(res.params, null, 2))}</pre>`;
+    /**
+     * Render result details, including a filename even when generation parameters are absent.
+     * Only the sequence number in the server's generated-image naming format is emphasized.
+     * Unrecognized names remain plain text, and every filename fragment is HTML-escaped.
+     */
+    resultInfoHtml(res) {
+        let filename = res.image ? downloadNameFromUrl(res.image) : '';
+        try {
+            // Display readable names from encoded URLs without changing the download URL.
+            filename = decodeURIComponent(filename);
+        } catch {
+            // A malformed escape sequence must not prevent the rest of Info from opening.
+        }
+
+        let fileBlock = '';
+        if (filename) {
+            // Match getUniqueFilename(): generated_image_YYYY-MM-DD_N.wh[.provider].ext.
+            // Both anchors and the .wh delimiter prevent date/provider digits being selected.
+            const match = filename.match(/^(generated_image_\d{4}-\d{2}-\d{2}_)([1-9]\d*)(\.wh(?:\.[^/\\]+)?\.(?:png|jpe?g|webp|gif))$/i);
+            const nameHtml = match
+                ? `${escapeHtml(match[1])}<strong>${escapeHtml(match[2])}</strong>${escapeHtml(match[3])}`
+                : escapeHtml(filename);
+            fileBlock = `<div class="card-info-file">File: <span>${nameHtml}</span></div>`;
+        }
+
+        // Populate this row again when the original finishes loading, even if Info is open.
+        const dimensionsBlock = res.image
+            ? `<div class="card-info-dimensions" data-result-dimensions>${escapeHtml(this.resultDimensionsText(res))}</div>`
+            : '';
+        // Keep the existing parameter JSON intact below the image's measured properties.
+        const paramsBlock = res.params
+            ? `<pre class="card-params-json">${escapeHtml(JSON.stringify(res.params, null, 2))}</pre>`
+            : '';
+        return `${fileBlock}${dimensionsBlock}${paramsBlock}`;
     }
 
     resultCard(res, index, active, isLocal) {
@@ -1503,14 +1949,19 @@ class App {
         }
         this.ensureResultDimensions(res);
         const title = this.resultTitle(res);
-        const paramsBlock = this.resultParamsPre(res);
+        const infoBlock = this.resultInfoHtml(res);
+        // The title is plain text. Only the circular Info button controls the details panel.
+        const infoHeading = `<div class="card-info-heading">
+            ${infoBlock ? `<button type="button" class="btn btn-icon params-toggle" data-params-toggle="${index}" aria-controls="result-info-${index}" aria-expanded="false" aria-label="Show info" title="Show info"><span aria-hidden="true">i</span></button>` : ''}
+            <div class="info" data-result-title title="${escapeHtml(title)}">${escapeHtml(title)}</div>
+        </div>`;
         if (res.status === 'error') {
             return `<article class="card ${active ? 'is-active' : ''}" data-card="${index}">
                 <div class="card-error">
                     <strong>Error</strong>
                     ${errorMessageHtml(res.error)}
                     ${res.fallback_url ? `<p><a href="${escapeHtml(res.fallback_url)}" target="_blank" rel="noopener">Download manually</a></p>` : ''}
-                    ${paramsBlock ? `<button type="button" class="info params-hit" data-params-toggle="${index}">${escapeHtml(title)}</button>${paramsBlock}` : ''}
+                    ${infoBlock ? `${infoHeading}<div class="card-error-info" id="result-info-${index}">${infoBlock}</div>` : ''}
                     <div class="card-error-bar">
                         <button class="btn btn-ghost" type="button" data-regen="${index}">Again</button>
                     </div>
@@ -1520,10 +1971,13 @@ class App {
         const src = resultImageUrl(res.image, isLocal);
         const dlLabel = isLocal ? 'Download' : 'Download full res';
         return `<article class="card ${active ? 'is-active' : ''}" data-card="${index}">
-            <div class="card-stage ${this.stageBgClass(index)}"><img src="${src}" alt=""></div>
-            ${paramsBlock ? `<div class="card-params-pop">${paramsBlock}</div>` : ''}
+            <div class="card-stage ${this.stageBgClass(index)}">
+                <img class="result-image" src="${src}" alt="">
+                ${res._comparisonSource ? '<img class="result-source-overlay" alt="" draggable="false" hidden><span class="source-overlay-badge" hidden>Overlay</span>' : ''}
+            </div>
+            ${infoBlock ? `<div class="card-params-pop" id="result-info-${index}">${infoBlock}</div>` : ''}
             <div class="card-meta">
-                <button type="button" class="info params-hit" data-params-toggle="${index}" title="${escapeHtml(title)}">${escapeHtml(title)}</button>
+                ${infoHeading}
                 <div class="card-actions">
                     <div class="card-btn-grp">
                         <button class="btn btn-fullsize" type="button" data-zoom="${index}" title="Open full size">
@@ -1647,7 +2101,7 @@ class App {
                 this.renderStage();
                 this.bindDnd();
             },
-            onCrossPoolDrop: (token) => {
+            onCrossPoolDrop: (token, other) => {
                 if (token.startsWith('ref:')) {
                     const idx = parseInt(token.slice(4), 10);
                     const t = this.task();
@@ -1661,6 +2115,11 @@ class App {
                 } else if (token.startsWith('glb:')) {
                     const t = this.task();
                     const idx = parseInt(token.slice(4), 10);
+                    // Custom touch drags use the same destination semantics as native drops.
+                    if (other?.dataset.dropTarget === 'results') {
+                        if (this.globalImages[idx]) this.createImageTask(this.globalImages[idx]);
+                        return;
+                    }
                     if (t && this.globalImages[idx]) {
                         t.state.references.push(this.globalImages[idx]);
                         this.renderSource();
@@ -1711,12 +2170,19 @@ class App {
         };
 
         const index = task.results.length;
+        // Selection alone never reorders Recents; only a request that passed validation does.
+        this.rememberProvider(provider, task);
         task.results.push({
             status: 'generating',
             providerId: payload.providerId,
             params: payload.params,
             num_images: payload.num_images,
-            aspect_ratio: payload.aspect_ratio
+            aspect_ratio: payload.aspect_ratio,
+            // Snapshot both values before references or aspect settings can change. The server
+            // promotes the first submitted reference only when there is no explicit task source.
+            // Explicit ratios are checked against this source's original dimensions afterwards.
+            _comparisonSource: task.data?.sourceImage || payload.referenceImages[0] || null,
+            _comparisonAspectRatio: payload.aspect_ratio || ''
         });
         task.selectedResult = index;
         this.appEl.classList.remove('no-results');
@@ -1750,10 +2216,15 @@ class App {
             unique.push(res);
         }
         const first = unique[0];
+        // Every image in a batch must retain the source captured when generation started.
+        const comparisonSource = task.results[baseIndex]._comparisonSource;
+        const comparisonAspectRatio = task.results[baseIndex]._comparisonAspectRatio;
         task.results[baseIndex] = {
             params: task.results[baseIndex].params,
             providerId: task.results[baseIndex].providerId,
             ...first,
+            _comparisonSource: comparisonSource,
+            _comparisonAspectRatio: comparisonAspectRatio,
             status: first.status || 'done'
         };
         const extraStart = task.results.length;
@@ -1763,6 +2234,8 @@ class App {
                 params: task.results[baseIndex].params,
                 providerId: task.results[baseIndex].providerId,
                 ...res,
+                _comparisonSource: comparisonSource,
+                _comparisonAspectRatio: comparisonAspectRatio,
                 status: res.status || 'done'
             });
         }
@@ -1833,14 +2306,17 @@ class App {
                         <span class="viewer-info" id="viewer-info"></span>
                     </div>
                     <div class="viewer-toolbar-right">
-                        <div class="viewer-zoom-grp">
-                            <button class="viewer-zoom-btn is-active" id="viewer-btn-fit" type="button" title="Fit to screen (F)">Fit</button>
-                            <button class="viewer-zoom-btn" id="viewer-btn-100" type="button" title="Original 100% size (1)">100%</button>
+                        ${this.sourceOverlayControlsHtml('viewer')}
+                        <div class="viewer-actions" role="group" aria-label="Image controls">
+                            <div class="viewer-zoom-grp">
+                                <button class="viewer-zoom-btn is-active" id="viewer-btn-fit" type="button" title="Fit to screen (F)">Fit</button>
+                                <button class="viewer-zoom-btn" id="viewer-btn-100" type="button" title="Original 100% size (1)">100%</button>
+                            </div>
+                            <button class="btn btn-sm" id="viewer-btn-copy" type="button">Copy</button>
+                            <a class="btn btn-sm btn-download" id="viewer-btn-download" href="#" download>Download</a>
                         </div>
-                        <button class="btn btn-sm" id="viewer-btn-copy" type="button">Copy</button>
-                        <a class="btn btn-sm btn-download" id="viewer-btn-download" href="#" download>Download</a>
-                        <button class="viewer-close-btn" id="viewer-btn-close" type="button" title="Close (Esc)">✕</button>
                     </div>
+                    <button class="viewer-close-btn" id="viewer-btn-close" type="button" title="Close (Esc)" aria-label="Close full size viewer">✕</button>
                 </div>
                 <button class="viewer-nav-btn viewer-prev" id="viewer-btn-prev" type="button" title="Previous (Left Arrow)" aria-label="Previous image">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
@@ -1851,6 +2327,8 @@ class App {
                 <div class="viewer-body" id="viewer-body">
                     <div class="viewer-stage" id="viewer-stage">
                         <img class="viewer-img" id="viewer-img" src="" alt="">
+                        <img class="viewer-source-overlay" id="viewer-source-overlay" alt="" draggable="false" hidden>
+                        <span class="source-overlay-badge" id="viewer-overlay-badge" hidden>Overlay</span>
                         <div class="viewer-spinner" id="viewer-spinner"></div>
                     </div>
                 </div>
@@ -1860,6 +2338,8 @@ class App {
 
         this.viewerModal = document.getElementById('viewer-modal');
         this.viewerImg = document.getElementById('viewer-img');
+        this.viewerSourceOverlay = document.getElementById('viewer-source-overlay');
+        this.viewerOverlayBadge = document.getElementById('viewer-overlay-badge');
         this.viewerSpinner = document.getElementById('viewer-spinner');
         this.viewerCounter = document.getElementById('viewer-counter');
         this.viewerInfo = document.getElementById('viewer-info');
@@ -1874,9 +2354,19 @@ class App {
         this.viewerBody = document.getElementById('viewer-body');
 
         this.bindViewerEvents();
+
+        // Either image loading or a viewport resize can change the result's displayed bounds.
+        // Observe only the base image and its stage so positioning the overlay cannot loop.
+        this.viewerResizeObserver = new ResizeObserver(() => this.syncViewerOverlayGeometry());
+        this.viewerResizeObserver.observe(this.viewerImg);
+        this.viewerResizeObserver.observe(this.viewerStage);
     }
 
     bindViewerEvents() {
+        this.bindSourceOverlayControls('viewer');
+        this.viewerImg.addEventListener('load', () => this.syncViewerOverlayGeometry());
+        this.viewerSourceOverlay.onload = () => this.syncViewerOverlayGeometry();
+        this.viewerSourceOverlay.onerror = () => this.handleSourceOverlayError(this.viewerSourceOverlay);
         this.viewerBtnFit.onclick = () => this.setViewerScale('fit');
         this.viewerBtn100.onclick = () => this.setViewerScale('100');
         this.viewerBtnClose.onclick = () => this.closeViewer();
@@ -2027,6 +2517,7 @@ class App {
         this.viewerState.scale = 'fit';
         this.viewerState.panX = 0;
         this.viewerState.panY = 0;
+        // Keep the gallery's comparison preference when entering or reopening Full Size.
         this.viewerModal.classList.add('is-open');
         this.viewerModal.setAttribute('aria-hidden', 'false');
         this.viewerModal.dataset.scale = 'fit';
@@ -2036,10 +2527,20 @@ class App {
     closeViewer() {
         if (!this.viewerState.open) return;
         this.viewerState.open = false;
+        // Move keyboard focus out before hiding the viewer from assistive technology.
+        if (this.viewerModal.contains(document.activeElement)) {
+            const opener = this.paneResults.querySelector(`[data-zoom="${this.viewerState.index}"]`);
+            if (opener) opener.focus({ preventScroll: true });
+            else document.activeElement.blur();
+        }
         this.viewerModal.classList.remove('is-open');
         this.viewerModal.setAttribute('aria-hidden', 'true');
         this.viewerImg.src = '';
         this.viewerImg.style.transform = '';
+        this.viewerState.overlaySource = null;
+        this.viewerSourceOverlay.hidden = true;
+        this.viewerOverlayBadge.hidden = true;
+        this.viewerSourceOverlay.removeAttribute('src');
     }
 
     updateViewerUI() {
@@ -2089,7 +2590,8 @@ class App {
         const previewSrc = getPreviewUrl(res.image);
         const fullSrc = res.image;
 
-        this.viewerImg.src = previewSrc || fullSrc;
+        // Local viewing already has direct file access; 100% must use the original pixels.
+        this.viewerImg.src = isLocal ? fullSrc : (previewSrc || fullSrc);
 
         if (!isLocal && fullSrc && fullSrc !== previewSrc) {
             this.viewerSpinner.classList.add('loading');
@@ -2098,7 +2600,7 @@ class App {
                 if (preload.naturalWidth && preload.naturalHeight) {
                     res.width = preload.naturalWidth;
                     res.height = preload.naturalHeight;
-                    this.syncResultTitleUI(res);
+                    this.syncResultInfoUI(res);
                 }
                 if (this.viewerState.token === token && this.viewerState.open) {
                     this.viewerImg.src = fullSrc;
@@ -2116,7 +2618,64 @@ class App {
             this.ensureResultDimensions(res);
         }
 
+        this.updateViewerOverlay();
         this.selectResult(idx);
+    }
+
+    /**
+     * Enable comparison when Match Input or an explicit ratio preserves the source's aspect.
+     * Read its request snapshot, never the task's currently editable reference list.
+     */
+    updateViewerOverlay() {
+        const res = this.task()?.results[this.viewerState.index];
+        const source = this.comparisonSource(res);
+        const enabled = Boolean(source && this.sourceOverlay.enabled);
+        this.viewerState.overlaySource = source;
+        // Keep the group in place for mixed histories; native fieldset disabling covers its controls.
+        this.updateSourceOverlayControls('viewer', Boolean(source), this.failedOverlaySources.has(res?._comparisonSource)
+            ? 'Source image could not be loaded.' : undefined);
+
+        if (enabled && this.viewerState.open) {
+            // Load the original source only on demand; previews may have different dimensions.
+            if (this.viewerSourceOverlay.getAttribute('src') !== source) {
+                this.viewerSourceOverlay.src = source;
+            }
+        } else {
+            this.viewerSourceOverlay.removeAttribute('src');
+        }
+        this.syncViewerOverlayGeometry();
+    }
+
+    /**
+     * Stretch the source to the result's displayed rectangle, including small ratio differences.
+     * Mirror its translation so Fit, 100%, panning and preview-to-original swaps stay aligned.
+     * Pointer events pass through the overlay to preserve the viewer's existing gestures.
+     */
+    syncViewerOverlayGeometry() {
+        const source = this.viewerSourceOverlay;
+        if (!source) return;
+        const visible = this.viewerState.open && this.sourceOverlay.enabled
+            && this.viewerState.overlaySource
+            && source.getAttribute('src') === this.viewerState.overlaySource
+            && source.complete && source.naturalWidth
+            && this.viewerImg.complete && this.viewerImg.naturalWidth;
+        source.hidden = !visible;
+        this.viewerOverlayBadge.hidden = !visible || this.sourceOverlay.opacity <= 0;
+        if (!visible) return;
+
+        // Rectangles preserve fractional centering, unlike rounded offsetLeft/offsetTop.
+        // Subtract the current CSS translation before mirroring it to avoid double pan.
+        const rect = this.viewerImg.getBoundingClientRect();
+        const stageRect = this.viewerStage.getBoundingClientRect();
+        const transform = getComputedStyle(this.viewerImg).transform;
+        const matrix = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
+        source.style.left = `${rect.left - stageRect.left - matrix.m41}px`;
+        source.style.top = `${rect.top - stageRect.top - matrix.m42}px`;
+        source.style.width = `${rect.width}px`;
+        source.style.height = `${rect.height}px`;
+        source.style.transform = this.viewerImg.style.transform;
+        source.style.opacity = String(this.sourceOverlay.opacity / 100);
+        this.positionOverlayBadge(this.viewerOverlayBadge, rect, stageRect);
     }
 
     setViewerScale(scale) {
@@ -2139,6 +2698,7 @@ class App {
         } else {
             this.viewerImg.style.transform = '';
         }
+        this.syncViewerOverlayGeometry();
     }
 
     viewerNav(delta) {

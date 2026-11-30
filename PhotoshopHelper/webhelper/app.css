@@ -694,26 +694,35 @@ a.btn-download:visited {
 }
 .combo-trigger .star { color: var(--sun); }
 .combo-panel {
-  position: absolute;
+  /* Fixed positioning keeps the popup out of the source pane's scrollable overflow. */
+  position: fixed;
   z-index: 50;
-  top: calc(100% + 4px);
+  top: 0;
   left: 0;
-  right: 0;
+  right: auto;
   background: #fff;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   box-shadow: var(--shadow);
   padding: 8px;
   display: none;
+  flex-direction: column;
+  overflow: hidden;
 }
-.combo.open .combo-panel { display: block; }
+.combo.open .combo-panel { display: flex; }
 .combo-tools {
+  /* Search and toggles remain visible while the lists yield height on small screens. */
+  flex-shrink: 0;
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 4px;
   margin-bottom: 6px;
 }
-.combo-tools input[type="search"] { height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong); }
+.combo-tools input[type="search"] { min-width: 0; width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-strong); }
+/* Keep both toggles visible while the search field yields space on narrow screens. */
+.combo-tools .check { white-space: nowrap; }
+/* Recents has no filters; keep its toggle in the same right-hand position. */
+.combo-tools.is-recents { grid-template-columns: 1fr; justify-items: end; min-height: 28px; }
 .combo-tags {
   display: flex;
   flex-direction: column;
@@ -723,8 +732,13 @@ a.btn-download:visited {
   background: rgba(80, 40, 120, 0.04);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .combo-tag-row {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -766,7 +780,10 @@ a.btn-download:visited {
   margin: 0;
   padding: 0;
   max-height: 240px;
+  min-height: 0;
+  flex: 0 1 auto;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .combo-item {
   display: flex;
@@ -782,6 +799,8 @@ a.btn-download:visited {
 .combo-item .meta { flex: 1; min-width: 0; }
 .combo-item .title { font-weight: 700; font-size: 12px; }
 .combo-item .sub { font-size: 10px; color: var(--ink-faint); }
+/* Saved choices identify a recent setup without making the provider list excessively tall. */
+.combo-item .recent-settings { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .star-btn {
   border: 0;
   background: transparent;
@@ -793,6 +812,13 @@ a.btn-download:visited {
 .star-btn.on { color: var(--sun); }
 
 /* ===== Results ===== */
+/* The gallery owns the floating toolbar; scrolling its cards never moves the shared controls. */
+.results-gallery {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
 .carousel {
   position: relative;
   min-height: 0;
@@ -833,6 +859,7 @@ a.btn-download:visited {
   to { opacity: 1; }
 }
 .card-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -863,8 +890,40 @@ a.btn-download:visited {
   object-fit: contain;
   border-radius: 6px;
 }
+/* Explicit geometry follows the base image rather than the whole, potentially letterboxed stage. */
+.card-stage .result-source-overlay {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+}
+.result-source-overlay[hidden] { display: none; }
+/* Both viewers use the same passive mark, anchored to the displayed image by geometry tracking. */
+.source-overlay-badge {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #30243f;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  transform: translateY(-100%);
+  pointer-events: none;
+  user-select: none;
+}
+/* Explicit hiding also wins over the badge's display rule while comparison is inactive. */
+.source-overlay-badge[hidden] { display: none; }
 .card-meta {
   display: flex;
+  /* Wrap actions below the heading instead of shrinking Info underneath the next button. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -872,7 +931,16 @@ a.btn-download:visited {
   border-top: 1px solid var(--line);
   flex-shrink: 0;
 }
-.card-meta .info {
+/* Keep the circular disclosure beside its plain-text title on desktop and mobile. */
+.card-info-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 140px;
+  min-width: 36px;
+}
+.card-meta .info,
+.card-error .info {
   flex: 1;
   min-width: 0;
   font-size: 11px;
@@ -881,23 +949,25 @@ a.btn-download:visited {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.info.params-hit {
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+.params-toggle {
+  flex: 0 0 30px;
+  border-radius: 50%;
   padding: 0;
-  font: inherit;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 800;
 }
-button.info.params-hit:hover { color: var(--violet); }
+.params-toggle[aria-expanded="true"] {
+  color: var(--violet);
+  border-color: var(--violet);
+  background: #eee6ff;
+}
 .card-params-pop {
   display: none;
   position: absolute;
   left: 8px;
   right: 8px;
-  bottom: 44px;
+  /* Geometry tracking supplies the actual toolbar height, including wrapped action rows. */
+  bottom: calc(var(--card-meta-height, 38px) + 6px);
   max-height: 42%;
   overflow: auto;
   z-index: 5;
@@ -908,6 +978,17 @@ button.info.params-hit:hover { color: var(--violet); }
   padding: 8px;
 }
 .card.params-open .card-params-pop { display: block; }
+/* Filenames and measured image properties wrap within the same Info panel. */
+.card-info-file,
+.card-info-dimensions {
+  margin-bottom: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.card-info-file:last-child,
+.card-info-dimensions:last-child { margin-bottom: 0; }
+.card-info-file strong { font-weight: 800; }
 .card-params-json {
   margin: 0;
   font-size: 10px;
@@ -916,13 +997,21 @@ button.info.params-hit:hover { color: var(--violet); }
   word-break: break-word;
   color: var(--ink-soft);
 }
-.card-error .params-hit {
-  display: inline-block;
+/* Error cards use the same disclosure, with details in their normal content flow. */
+.card-error .card-info-heading {
+  flex: none;
   margin-top: 8px;
   color: #ffd6e4;
 }
-.card-error .card-params-json { display: none; color: #f3e8ff; }
-.card.params-open .card-error .card-params-json { display: block; margin-top: 8px; }
+.card-error-info {
+  display: none;
+  max-height: 42%;
+  overflow: auto;
+  flex-shrink: 0;
+  color: #f3e8ff;
+}
+.card-error .card-params-json { color: inherit; }
+.card.params-open .card-error-info { display: block; margin-top: 8px; }
 .card-error {
   flex: 1;
   min-height: 0;
@@ -962,6 +1051,7 @@ button.info.params-hit:hover { color: var(--violet); }
   scrollbar-width: thin;
 }
 .film button {
+  position: relative;
   width: 48px;
   height: 48px;
   padding: 0;
@@ -973,6 +1063,25 @@ button.info.params-hit:hover { color: var(--violet); }
   flex-shrink: 0;
 }
 .film button img { width: 100%; height: 100%; object-fit: cover; }
+/* A passive layers mark mirrors the image badge without changing thumbnail size or hit targets. */
+.film-overlay-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 1px;
+  border-radius: 4px;
+  background: #30243f;
+  color: #fff;
+  pointer-events: none;
+  user-select: none;
+}
+.film-overlay-badge svg { display: block; width: 100%; height: 100%; }
+.film-overlay-badge[hidden] { display: none; }
 .film button.on { border-color: var(--violet); }
 .film .ph {
   color: #fff;
@@ -1033,11 +1142,13 @@ button.info.params-hit:hover { color: var(--violet); }
 }
 
 .viewer-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  /* Reserve a separate corner for Close, independent of how the action groups wrap. */
+  padding: 10px 60px 10px 16px;
   background: rgba(31, 22, 48, 0.75);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(12px);
@@ -1051,6 +1162,57 @@ button.info.params-hit:hover { color: var(--violet); }
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.viewer-toolbar-left { min-height: 32px; }
+
+/* Let comparison and image actions wrap while Close stays pinned to the corner. */
+.viewer-toolbar { flex-wrap: wrap; }
+.viewer-toolbar-right { flex-wrap: wrap; }
+/* Keep all image actions on one row and let them wrap as a unit beside Source overlay. */
+.viewer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+.source-overlay-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+/* Keep unavailable comparison controls visible with one consistent disabled treatment. */
+.source-overlay-controls:disabled { opacity: 0.45; }
+.source-overlay-controls:disabled .source-overlay-btn { opacity: 1; }
+/* Reuse Copy's light button appearance while the source overlay is switched off. */
+.source-overlay-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.source-overlay-btn[aria-pressed="true"] {
+  background: var(--violet);
+  border-color: var(--violet);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(124, 92, 255, 0.4);
+}
+.source-overlay-opacity {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.source-overlay-opacity input {
+  width: 80px;
+  margin: 0;
+  accent-color: var(--violet);
+}
+.source-overlay-opacity output {
+  min-width: 30px;
+  font-variant-numeric: tabular-nums;
 }
 
 .viewer-counter {
@@ -1073,12 +1235,37 @@ button.info.params-hit:hover { color: var(--violet); }
   white-space: nowrap;
 }
 
-.viewer-zoom-grp {
+/* Give both control groups the same rounded border and translucent background. */
+.viewer-zoom-grp,
+.source-overlay-controls {
   display: inline-flex;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   padding: 2px;
   border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+/* Opaque gallery chrome stays readable over every image and yields space on narrow panels. */
+.results-overlay-controls {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  gap: 6px;
+  background: #fffdfb;
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow);
+}
+.results-overlay-controls .source-overlay-opacity {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.results-overlay-controls .source-overlay-opacity input {
+  flex: 1 1 60px;
+  min-width: 30px;
+  width: 70px;
 }
 
 .viewer-zoom-btn {
@@ -1104,6 +1291,10 @@ button.info.params-hit:hover { color: var(--violet); }
 }
 
 .viewer-close-btn {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 1;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -1115,8 +1306,8 @@ button.info.params-hit:hover { color: var(--violet); }
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: all 0.15s ease;
-  margin-left: 4px;
+  /* Resize the corner offsets immediately; animate only the button's hover appearance. */
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .viewer-close-btn:hover {
@@ -1147,6 +1338,9 @@ button.info.params-hit:hover { color: var(--violet); }
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+  /* On narrow desktop cards, keep every action within the card after moving below Info. */
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .gen-status {
@@ -1281,6 +1475,21 @@ button.info.params-hit:hover { color: var(--violet); }
   transition: none;
 }
 
+/* JS copies the result rectangle; fill deliberately allows slight source/result ratio drift. */
+.viewer-source-overlay {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  border-radius: 8px;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 0.05s ease-out;
+}
+.viewer-source-overlay[hidden] { display: none; }
+.viewer-modal.is-panning .viewer-source-overlay { transition: none; }
+
 .viewer-spinner {
   position: absolute;
   top: 24px;
@@ -1360,9 +1569,9 @@ button.info.params-hit:hover { color: var(--violet); }
     gap: 6px;
     padding: 6px 8px;
   }
+  /* The mobile toolbar is already a column; its heading must use its content height. */
+  .card-info-heading { flex: 0 1 auto; min-width: 0; }
   .card-meta .info {
-    width: 100%;
-    flex: none;
     font-size: 11px;
     line-height: 1.3;
     white-space: normal;
@@ -1370,6 +1579,7 @@ button.info.params-hit:hover { color: var(--violet); }
   }
   .card-actions {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-start;
     gap: 4px;
@@ -1381,16 +1591,24 @@ button.info.params-hit:hover { color: var(--violet); }
   .card-actions::-webkit-scrollbar {
     display: none;
   }
-  .card-params-pop {
-    bottom: 74px;
-  }
   .brand-name { display: none; }
 
   /* Mobile viewer adjustments */
   .viewer-toolbar {
     padding: 8px 10px;
     padding-top: max(8px, env(safe-area-inset-top, 8px));
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
   }
+  /* Only the title row yields space to Close; lower rows retain their full width. */
+  .viewer-toolbar-left { padding-right: 44px; }
+  .viewer-close-btn {
+    top: max(8px, env(safe-area-inset-top, 8px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  /* Give the comparison and action buttons a full row on phones. */
+  .viewer-toolbar-left,
+  .viewer-toolbar-right { width: 100%; }
   .viewer-nav-btn {
     display: none; /* Mobile relies on touch swipes */
   }
