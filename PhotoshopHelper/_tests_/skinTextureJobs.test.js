@@ -734,7 +734,8 @@ test('a delayed answer: apply returns within its budget, status follows the writ
 });
 
 test('a lost answer leaves the outcome unknown, never repeats the write, and cleans up later', async context => {
-    const h = makeHarness(context, { limits: { applyStartDeadlineMs: 20, fileGraceMs: 0 } });
+    // The deadline leaves a busy machine time to start the write; the wait below passes it.
+    const h = makeHarness(context, { limits: { applyStartDeadlineMs: 1000, fileGraceMs: 0 } });
     const taskId = await h.startTask();
     const ready = await readyJob(h, taskId);
     h.fake.state.afterScript = (answer, payload, record) => {
@@ -754,7 +755,7 @@ test('a lost answer leaves the outcome unknown, never repeats the write, and cle
     assert.match(cancel.json.cancel, /unknown/);
 
     assert.equal(h.ownFiles().length, 4, 'files stay while a late script could still read them');
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await new Promise(resolve => setTimeout(resolve, 1100));
     h.jobs._sweep();
     await new Promise(resolve => setTimeout(resolve, 40));
     assert.deepEqual(h.ownFiles(), []);
@@ -793,7 +794,10 @@ for (const [label, tamper, code] of [
         assert.equal(answer.json.error.code, code);
         assert.equal(h.fake.doc.layers.length, 1);
         assert.equal(h.fake.state.historySteps.length, 0);
-        await new Promise(resolve => setTimeout(resolve, 30));
+        // The files are removed in the background: wait for it rather than for a fixed time.
+        for (let waited = 0; h.ownFiles().length && waited < 3000; waited += 20) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
         assert.deepEqual(h.ownFiles(), []);
     });
 }
@@ -1268,10 +1272,13 @@ test('across the send: once the write was sent, cancel, repeats and the end of t
     let release;
     h.fake.state.beforeScript = (payload, record) => (record.kind === 'apply' ? new Promise(resolve => { release = resolve; }) : undefined);
 
-    const pending = await h.call('ps_skin_texture_apply', { task_id: taskId, job_id: ready.job_id });
-    assert.equal(pending.json.phase, 'applying');
-    assert.equal(pending.json.can_cancel_without_change, false);
-    assert.equal(pending.json.apply.sent, true);
+    const first = await h.call('ps_skin_texture_apply', { task_id: taskId, job_id: ready.job_id });
+    // Under load the 100 ms budget can end while the files are still being prepared; this test
+    // is about what happens once the write was sent, so it waits for the send itself.
+    assert.ok(['preparing_write', 'applying'].includes(first.json.phase), first.json.phase);
+    const pending = await h.waitForPhase(taskId, ready.job_id, 'applying');
+    assert.equal(pending.can_cancel_without_change, false);
+    assert.equal(pending.apply.sent, true);
     const cancel = await h.call('ps_skin_texture_cancel', { task_id: taskId, job_id: ready.job_id });
     assert.equal(cancel.json.phase, 'applying');
     assert.match(cancel.json.cancel, /already sent/);

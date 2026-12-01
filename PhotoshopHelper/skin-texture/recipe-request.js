@@ -8,6 +8,8 @@
 const recipeCatalog = require('./recipe-catalog');
 const areolaRequest = require('./areola-request');
 const areolaGeometry = require('./areola-geometry');
+const { normalizeStencil } = require('./areola-stencil');
+const areolaSides = require('./areola-sides');
 const bodyParts = require('./body-parts');
 const MAX_RECT_PIXELS = 4096 * 4096;
 const MAX_RECT_SIDE = 8192;
@@ -58,12 +60,13 @@ function normalizeFields(fields) {
     if (!isObject(fields)) fail('fields must be an object containing face and/or areolas.');
     checkKeys(fields, ['face', 'areolas'], 'INVALID_FIELDS', 'fields');
     if (fields.face === undefined && fields.areolas === undefined) fail('fields needs face or areolas when it is supplied.');
-    // task20: areolas (contract section 10) are canonicalized by their own module. The face path
-    // below is unchanged, and a request without areolas yields exactly the old { face } object.
+    // task20: areolas are canonicalized by their own module. Since task35 they are the agent's
+    // optional numbers for the painted stencil sides (areola-sides.js). The face path below is
+    // unchanged, and a request without areolas yields exactly the old { face } object.
     let areolas;
     if (fields.areolas !== undefined) {
         try {
-            areolas = areolaGeometry.normalizeAreolas(fields.areolas).areolas;
+            areolas = areolaSides.normalizeHints(fields.areolas);
         } catch (error) {
             if (error instanceof areolaGeometry.AreolaGeometryError) throw new SkinRequestError(error.code, error.message);
             throw error;
@@ -131,27 +134,36 @@ function checkRequestShape(args, { seed: defaultSeed } = {}) {
     if (!Number.isInteger(params.seed) || params.seed < 0 || params.seed > 0xffffffff) throw new SkinRequestError('INVALID_PARAMS', 'params.seed must be an unsigned 32-bit integer (0..4294967295).');
     if (typeof params.azimuthDeg !== 'number' || !Number.isFinite(params.azimuthDeg)) throw new SkinRequestError('INVALID_PARAMS', 'params.azimuthDeg must be a finite number.');
     if (typeof params.elevationDeg !== 'number' || !Number.isFinite(params.elevationDeg) || params.elevationDeg < 5 || params.elevationDeg > 90) throw new SkinRequestError('INVALID_PARAMS', 'params.elevationDeg must be between 5 and 90 degrees.');
-    const fields = normalizeFields(args.fields);
     // task20: areolas, their strength and the stated origin of the parameters. A request
     // without them builds exactly the task15 key, outputs and parameters.
     const fail = (code, message) => { throw new SkinRequestError(code, message); };
-    const hasAreolas = Boolean(fields && fields.areolas);
-    if (recipe === areolaRequest.AREOLA_RECIPE && !hasAreolas) fail('INVALID_FIELDS', `recipe ${recipe} needs fields.areolas.`);
-    if (recipe === areolaRequest.AREOLA_RECIPE && fields.face) fail('INVALID_FIELDS', `fields.face is used only by the skin formulas, which recipe ${recipe} does not compute.`);
+    // task35: areolas always follow the blue/yellow stencil layer; fields.areolas only adds numbers.
+    const areolaMask = normalizeStencil(args.areola_mask, fail);
+    const fields = normalizeFields(args.fields);
+    const hasAreolas = Boolean(areolaMask);
+    if (fields?.areolas && !areolaMask) {
+        fail('AREOLA_STENCIL_REQUIRED', 'Areolas are applied through the blue/yellow stencil layer: fields.areolas needs areola_mask.layer_id. ps_skin_texture_areola_stencil prepares the layer.');
+    }
+    if (recipe === areolaRequest.AREOLA_RECIPE && !hasAreolas) {
+        fail('AREOLA_STENCIL_REQUIRED', `recipe ${recipe} needs areola_mask.layer_id, the blue/yellow stencil layer.`);
+    }
+    if (recipe === areolaRequest.AREOLA_RECIPE && fields?.face) fail('INVALID_FIELDS', `fields.face is used only by the skin formulas, which recipe ${recipe} does not compute.`);
     const areolaStrength = areolaRequest.checkAreolaStrength({ areolaStrength: suppliedAreolaStrength }, hasAreolas, fail);
     const sources = areolaRequest.normalizeSources(args.sources, supplied, fail, hasAreolas);
     const layout = areolaRequest.layoutFor(recipe, hasAreolas, recipeCatalog.RECIPE_COMPONENTS);
     // task31: the body part and its folder name. The person's yes for a small scale is not part
     // of the key: it does not change what is computed. Without body_part the key is unchanged.
     const { bodyPart, smallScaleConfirmed } = bodyParts.normalizeBodyPart(args,
-        { recipe, areolaRecipe: areolaRequest.AREOLA_RECIPE, fields }, fail);
+        { recipe, areolaRecipe: areolaRequest.AREOLA_RECIPE, fields: { ...fields, areolas: hasAreolas } }, fail);
     const keyParts = { recipe, rect, pxPerMm, params, fields };
     if (hasAreolas) keyParts.areolaStrength = areolaStrength;
+    if (areolaMask) keyParts.areolaMask = areolaMask;
     if (args.sources !== undefined) keyParts.sources = sources;
     if (bodyPart) keyParts.bodyPart = bodyPart;
     const key = JSON.stringify(keyParts);
     const out = { recipe, rect, pxPerMm, params, fields, outputs: areolaRequest.outputsOf(layout), key, layout, seedGiven };
     if (hasAreolas) out.areolaStrength = areolaStrength;
+    if (areolaMask) out.areolaMask = areolaMask;
     if (sources) out.sources = sources;
     if (bodyPart) {
         out.bodyPart = bodyPart;
@@ -161,7 +173,7 @@ function checkRequestShape(args, { seed: defaultSeed } = {}) {
 }
 
 /** Build the small contract requests after Photoshop confirms document dimensions. */
-function normalizeForDocument(request, document) {
+function normalizeForDocument(request, document, painted = null) {
     if (request.rect.x + request.rect.width > document.width || request.rect.y + request.rect.height > document.height) {
         throw new SkinRequestError('RECT_OUTSIDE_DOCUMENT', `rect ${JSON.stringify(request.rect)} does not fit the document, which is ${document.width}x${document.height} pixels.`);
     }
@@ -180,9 +192,13 @@ function normalizeForDocument(request, document) {
     let areola = null;
     if (layout.areolas) {
         try {
-            const built = areolaRequest.buildAreolaRequests(request.fields.areolas, document, request.rect,
-                request.pxPerMm, request.params, request.areolaStrength);
-            areola = { region: built.region, requests: built.requests, cutout: layout.cutout };
+            if (!painted) throw new SkinRequestError('AREOLA_STENCIL_REQUIRED', 'Areolas need the read blue/yellow stencil.');
+            // One record per painted side: the agent's numbers where given, the paint elsewhere.
+            const { records, from } = areolaSides.recordsForSides(request.fields?.areolas, painted.sides);
+            const built = areolaRequest.buildAreolaRequests(records, document, request.rect,
+                request.pxPerMm, request.params, request.areolaStrength, painted);
+            areola = { region: built.region, requests: built.requests, cutout: layout.cutout, mask: painted,
+                records, from, ignoredPaintPx: painted.ignoredPx, ignoredPaintBoxes: painted.ignoredBoxes || [] };
         } catch (error) {
             if (error instanceof areolaGeometry.AreolaGeometryError) throw new SkinRequestError(error.code, error.message);
             throw error;

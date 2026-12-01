@@ -77,7 +77,7 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
     const { rpc } = await startServer(context);
     const { tools } = await rpc('tools/list', {});
     const names = tools.map(tool => tool.name);
-    for (const name of ['ps_skin_texture_start', 'ps_skin_texture_status', 'ps_skin_texture_apply', 'ps_skin_texture_cancel', 'ps_skin_texture_find_areolas']) {
+    for (const name of ['ps_skin_texture_start', 'ps_skin_texture_status', 'ps_skin_texture_apply', 'ps_skin_texture_cancel', 'ps_skin_texture_areola_stencil']) {
         assert.ok(names.includes(name), name);
         const tool = tools.find(t => t.name === name);
         assert.ok(tool.inputSchema.required.includes('task_id'), `${name} needs the task id`);
@@ -86,6 +86,17 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
     for (const name of ['ps_start_task', 'ps_execute_script', 'ps_get_image', 'ps_kb_list', 'ps_finish_task']) {
         assert.ok(names.includes(name), `${name} is still published`);
     }
+    // task35: the stencil tool replaced the old markup tool.
+    assert.equal(names.includes('ps_skin_texture_prepare_areola_markup'), false, 'the old markup tool is gone');
+    assert.equal(names.includes('ps_skin_texture_find_areolas'), false, 'the old areola search is gone');
+    const stencilTool = tools.find(t => t.name === 'ps_skin_texture_areola_stencil');
+    assert.deepEqual(stencilTool.inputSchema.required, ['task_id']);
+    assert.deepEqual(Object.keys(stencilTool.inputSchema.properties).sort(), ['layer_id', 'shapes', 'task_id']);
+    assert.equal(stencilTool.inputSchema.additionalProperties, false);
+    const shapeSchema = stencilTool.inputSchema.properties.shapes.items;
+    assert.deepEqual(shapeSchema.properties.part.enum, ['areola', 'nipple']);
+    assert.deepEqual(Object.keys(shapeSchema.properties).sort(), ['ellipse', 'part', 'points']);
+    assert.deepEqual(shapeSchema.required, ['part']);
     const start = tools.find(t => t.name === 'ps_skin_texture_start');
     assert.match(start.description, /document pixels/);
     assert.match(start.description, /px_per_mm/);
@@ -100,7 +111,11 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
     assert.deepEqual(start.inputSchema.properties.params.properties.seed, { type: 'integer', minimum: 0, maximum: 4294967295 });
     const fields = start.inputSchema.properties.fields;
     assert.equal(fields.required, undefined, 'face and areolas are each optional');
-    assert.deepEqual(fields.properties.areolas.items.required, ['areola']);
+    // task35: the records are optional numbers per painted side: no member is required.
+    assert.equal(fields.properties.areolas.items.anyOf, undefined);
+    assert.equal(fields.properties.areolas.items.required, undefined);
+    assert.equal(fields.properties.areolas.items.additionalProperties, false);
+    assert.ok(['areola', 'nipple', 'nippleRadiusPx', 'turn', 'nippleProtrusionPx', 'nippleAxisDeg'].every(key => key in fields.properties.areolas.items.properties));
     assert.equal(fields.properties.areolas.maxItems, 2);
     assert.deepEqual(Object.keys(start.inputSchema.properties.sources.properties), ['geometry', 'nipple', 'scale', 'light']);
     assert.match(start.description, /areola_v1/);
@@ -113,11 +128,21 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
     assert.equal(fields.properties.face.properties.eyes.items.maxItems, 2);
     assert.match(start.description, /Formula 1 is visible/);
     assert.match(start.description, /Formula 2 is hidden and contains "Pores" and "Furrows"\. All four texture layers/);
-    assert.match(start.description, /Areola Formula 1 is Fable \(fable_areola_v1 1\.0\.0\), Areola Formula 2 is Gemini \(gemini4_areola_v1 1\.0\.0\)/);
+    // task35: the text sends the agent to the stencil tool and no longer speaks of polygons.
+    assert.match(start.description, /areola_mask\.layer_id/);
+    assert.match(start.description, /ps_skin_texture_areola_stencil/);
+    assert.doesNotMatch(start.description, /polygon/i);
+    // task35: areola_mask is the stencil layer id only; the polygon path is gone.
+    const mask = start.inputSchema.properties.areola_mask;
+    assert.deepEqual(mask.required, ['layer_id']);
+    assert.deepEqual(Object.keys(mask.properties), ['layer_id']);
+    assert.equal(mask.oneOf, undefined);
 
     const apply = tools.find(t => t.name === 'ps_skin_texture_apply');
     assert.match(apply.description, /Formula 2 is hidden with "Pores" and "Furrows"\. All four layers/);
     assert.ok('mask_source' in apply.inputSchema.properties, 'mask_source is in apply schema');
+    assert.match(apply.description, /For areola_v1, .*job_id.* without a group mask/);
+    assert.match(apply.description, /stencil layer goes hidden into the new group/);
     assert.deepEqual(apply.inputSchema.required, ['task_id', 'job_id'], 'mask_source is not unconditionally required for repeats');
 });
 
@@ -231,7 +256,9 @@ test('ALLOW_AGENT_FORMULA_COMPARISON defaults to false and switches comparison g
     assert.match(startDesc, /do not toggle formula groups, compare variants, or choose between them yourself/);
     assert.doesNotMatch(startDesc, /Compare formulas by showing exactly one formula group/);
     assert.match(applyDesc, /Leave Formula 1 visible and Formula 2 hidden as created/);
-    assert.match(applyDesc, /Leave "Areola Formula 1" visible and the other areola group hidden as created/);
+    assert.match(applyDesc, /"Areola Formula 2" starts visible/);
+    assert.doesNotMatch(applyDesc, /for frontal jobs without a stencil/);
+    assert.match(applyDesc, /Leave both areola groups at their initial visibility/);
     assert.doesNotMatch(applyDesc, /Compare areola variants by showing exactly one areola group/);
 
     // Both skin-only and areola/combined next_step messages respect the disabled default.
@@ -239,7 +266,8 @@ test('ALLOW_AGENT_FORMULA_COMPARISON defaults to false and switches comparison g
     assert.match(postApplyComparisonGuidance(), /do not toggle, compare, or choose between formula variants yourself/);
     const skinAndAreolaJob = { request: { layout: { skin: true, areolas: true, cutout: true } } };
     const areolaOnlyJob = { request: { layout: { skin: false, areolas: true, cutout: false } } };
-    assert.match(appliedText(skinAndAreolaJob), /Leave "Areola Formula 1" visible and the other areola group hidden; do not toggle or compare areola variants yourself/);
+    assert.match(appliedText(skinAndAreolaJob), /Leave "Areola Formula 2" visible and the other areola group hidden; do not toggle or compare areola variants yourself/);
+    assert.match(appliedText(skinAndAreolaJob), /"Areola Formula 1" \(hidden\), "Areola Formula 2" \(visible\)/);
     assert.match(appliedText(skinAndAreolaJob), /Leave Formula 1 visible and Formula 2 hidden; do not toggle or compare formula variants yourself/);
     assert.match(appliedText(areolaOnlyJob), /Do not switch variants or tune opacity yourself unless the person explicitly asked/);
 

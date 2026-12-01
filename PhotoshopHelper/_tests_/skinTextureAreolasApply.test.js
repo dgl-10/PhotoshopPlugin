@@ -19,7 +19,7 @@ if (missing) {
     return;
 }
 
-const { AREOLA_VARIANTS, twoAreolas, expectedRegion, to16, fromRelief16 } = support;
+const { AREOLA_VARIANTS, twoAreolas, twoAreolaShapes, alphaBounds, to16, fromRelief16 } = support;
 // Just large enough to hold the areola region (239..559 x 200..308), to keep the skin formulas cheap.
 const RECT = { x: 235, y: 195, width: 330, height: 120 };
 // An apply waits for its outcome instead of answering "still writing" when the machine is busy.
@@ -27,18 +27,25 @@ const PATIENT = { responseBudgetMs: 120_000 };
 const FORMULA_GROUP_NAMES = ['Formula 1', 'Formula 2'];
 
 /**
- * Start a job, wait until it is ready and return the ready status.
+ * Start a job on a blue/yellow stencil layer (task35), wait until it is ready and return the
+ * ready status. The agent's numbers are the two ovals of twoAreolas() as hints; the paint is the
+ * same two ovals, soft at the edge, with a yellow nipple on the first.
  *
- * @returns {Promise<{ taskId: string, jobId: string, start: object, ready: object }>}
+ * @param {object} [extra] - More ps_skin_texture_start arguments.
+ * @param {object} [options]
+ * @param {object} [options.stencil] - A stencil layer already in the fake document.
+ * @returns {Promise<{ taskId: string, jobId: string, start: object, ready: object, stencil: object }>}
  */
-async function computeJob(harness, extra = {}) {
+async function computeJob(harness, extra = {}, { stencil = null } = {}) {
+    const layer = stencil || await support.addStencil(harness.fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const start = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'areola-job', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() }, ...extra
+        task_id: taskId, request_id: 'areola-job', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() },
+        areola_mask: { layer_id: layer.id }, ...extra
     });
     assert.equal(start.isError, false, start.text);
     const ready = await harness.waitForPhase(taskId, start.json.job_id, 'ready');
-    return { taskId, jobId: start.json.job_id, start, ready };
+    return { taskId, jobId: start.json.job_id, start, ready, stencil: layer };
 }
 
 function applyArgs(taskId, jobId) {
@@ -54,9 +61,10 @@ for (const bits of [8, 16]) {
         const { fake } = harness;
         const exchangeFiles = support.captureExchangeFiles(fake, harness.dataFolder);
         const records = twoAreolas();
-        const region = expectedRegion(records.map(r => ({ ...r })), { width: 800, height: 600 });
 
-        const { taskId, jobId, start, ready } = await computeJob(harness);
+        const { taskId, jobId, start, ready, stencil } = await computeJob(harness);
+        // The region is the painted part of the stencil (task35), measured here on the layer's pixels.
+        const region = alphaBounds(stencil.pixels);
 
         // Status before the apply: what computed the areolas, where, and where the parameters came from.
         assert.equal(start.json.recipe_id, 'skin_v2');
@@ -67,6 +75,10 @@ for (const bits of [8, 16]) {
         assert.deepEqual(ready.areolas.records[0].areola, records[0].areola);
         assert.deepEqual(ready.areolas.records[0].nipple, [302, 251]);
         assert.deepEqual(ready.areolas.records[1].nipple, [500, 260], 'a missing nipple is filled in explicitly, with the centre');
+        assert.deepEqual(ready.areolas.stencil, { layer_id: stencil.id });
+        assert.deepEqual(ready.areolas.from.map(item => item.oval), ['agent', 'agent']);
+        assert.deepEqual(ready.areolas.from.map(item => item.nipple), ['agent', 'centre of the oval']);
+        assert.deepEqual(ready.areolas.from.map(item => item.pose), ['frontal', 'frontal']);
         assert.equal(ready.areolas.variants.length, 2);
         for (const [i, expected] of AREOLA_VARIANTS.entries()) {
             const variant = ready.areolas.variants[i];
@@ -75,7 +87,7 @@ for (const bits of [8, 16]) {
             assert.equal(variant.group, expected.group);
             assert.equal(variant.visible, expected.visible);
             assert.equal(variant.variant, expected.variant);
-            assert.equal(variant.variant_version, '1.0.0');
+            assert.equal(variant.variant_version, expected.version);
             assert.deepEqual(variant.layers, expected.layers);
             const disk = support.sha256OfFile(expected.fileName);
             assert.equal(variant.sha256, disk, 'pinned SHA-256 is the one of the file on disk');
@@ -88,9 +100,9 @@ for (const bits of [8, 16]) {
         assert.equal(ready.sources.geometry, undefined, 'nothing is claimed that the agent did not say');
         assert.deepEqual(ready.outputs.slice(0, 3), ['areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin']);
         assert.equal(ready.outputs[ready.outputs.length - 1], 'areola_cutout');
-        assert.equal(fake.doc.layers.length, 1, 'nothing is written before apply');
+        assert.equal(fake.doc.layers.length, 2, 'nothing is written before apply: the Background and the stencil');
 
-        const layersBefore = support.snapshotLayerTree(fake.doc.layers);
+        const layersBefore = support.snapshotLayerTree(fake.doc.layers).filter(layer => layer.id !== stencil.id);
         const applied = await harness.call('ps_skin_texture_apply', applyArgs(taskId, jobId));
         assert.equal(applied.isError, false, applied.text);
         assert.equal(applied.json.phase, 'applied');
@@ -104,11 +116,17 @@ for (const bits of [8, 16]) {
         const root = fake.findLayerByName(`Skin [${jobId}] seed 1`);
         assert.ok(root, 'the outer group is "Skin [marker] seed 1"');
         assert.equal(fake.doc.layers.filter(layer => layer.id === root.id).length, 1);
-        assert.deepEqual(namesOf(root), [...AREOLA_VARIANTS.map(v => v.group), ...FORMULA_GROUP_NAMES]);
-        assert.deepEqual(root.layers.map(group => group.visible), [true, false, true, false]);
-        assert.ok(root.layers.every(group => group.kind === 'group'));
+        // The stencil lies hidden as the first child of the outer group, the groups follow.
+        assert.equal(root.layers[0], stencil);
+        assert.equal(stencil.visible, false);
+        assert.equal(stencil.parent, root);
+        const groups = root.layers.slice(1);
+        assert.deepEqual(groups.map(group => group.name), [...AREOLA_VARIANTS.map(v => v.group), ...FORMULA_GROUP_NAMES]);
+        // Gemini starts visible, Fable hidden (task35).
+        assert.deepEqual(groups.map(group => group.visible), [false, true, true, false]);
+        assert.ok(groups.every(group => group.kind === 'group'));
         assert.equal(root.layerSectionExpanded, true, 'outer Skin group stays expanded');
-        assert.ok(root.layers.every(group => group.layerSectionExpanded === false), 'all areola and skin formula folders start collapsed');
+        assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola and skin formula folders start collapsed');
         for (const variant of AREOLA_VARIANTS) {
             const group = fake.findLayerByName(variant.group);
             assert.deepEqual(namesOf(group), variant.layers, `${variant.group} layers`);
@@ -175,12 +193,14 @@ for (const bits of [8, 16]) {
 
         // What the apply reports.
         const structure = applied.json.apply.structure;
+        assert.deepEqual(structure.stencil, { id: stencil.id, name: stencil.name, inGroup: root.id, visible: false });
         assert.equal(structure.subgroups.length, 4);
         assert.equal(structure.cutout.groups.length, 2);
         assert.equal(applied.json.apply.layers.length, 10);
-        assert.match(applied.json.next_step, /"Areola Formula 1" \(visible\), "Areola Formula 2" \(hidden\)/);
+        assert.match(applied.json.next_step, /"Areola Formula 1" \(hidden\), "Areola Formula 2" \(visible\)/);
 
-        // The old scene is untouched: the Background is where it was, and nothing else was added at root.
+        // The old scene is untouched: the Background is where it was, and nothing else was added at root
+        // (the stencil left the root for the new group).
         const after = support.snapshotLayerTree(fake.doc.layers).filter(layer => layer.id !== root.id);
         assert.deepEqual(after, layersBefore);
 
@@ -197,7 +217,7 @@ test('areola_v1: an "Areolas" root with the two areola groups only, no formula g
     const { fake } = harness;
     const exchangeFiles = support.captureExchangeFiles(fake, harness.dataFolder);
     const sources = { geometry: { kind: 'measured', note: 'by Helper' }, scale: { kind: 'estimated' } };
-    const { taskId, jobId, start, ready } = await computeJob(harness, {
+    const { taskId, jobId, start, ready, stencil } = await computeJob(harness, {
         recipe: 'areola_v1', params: { areolaStrength: 3 }, sources
     });
     assert.equal(start.json.recipe_id, 'areola_v1');
@@ -215,12 +235,16 @@ test('areola_v1: an "Areolas" root with the two areola groups only, no formula g
     const root = fake.findLayerByName(`Areolas [${jobId}] seed 1`);
     assert.ok(root, 'the outer group is "Areolas [marker] seed 1"');
     assert.equal(fake.findLayerByName(`Skin [${jobId}] seed 1`), null);
-    assert.deepEqual(namesOf(root), AREOLA_VARIANTS.map(v => v.group));
-    assert.deepEqual(root.layers.map(group => group.visible), [true, false]);
+    assert.equal(root.layers[0], stencil, 'the stencil lies first in the Areolas group');
+    assert.equal(stencil.visible, false);
+    const groups = root.layers.slice(1);
+    assert.deepEqual(groups.map(group => group.name), AREOLA_VARIANTS.map(v => v.group));
+    assert.deepEqual(groups.map(group => group.visible), [false, true]);
     assert.equal(root.layerSectionExpanded, true, 'outer Areolas group stays expanded');
-    assert.ok(root.layers.every(group => group.layerSectionExpanded === false), 'all areola folders start collapsed');
+    assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola folders start collapsed');
     for (const name of FORMULA_GROUP_NAMES) assert.equal(fake.findLayerByName(name), null, `${name} must not exist`);
-    const region = expectedRegion(twoAreolas(), { width: 800, height: 600 });
+    assert.deepEqual(applied.json.apply.structure.stencil, { id: stencil.id, name: stencil.name, inGroup: root.id, visible: false });
+    const region = alphaBounds(stencil.pixels);
     for (const variant of AREOLA_VARIANTS) {
         const group = fake.findLayerByName(variant.group);
         assert.deepEqual(namesOf(group), variant.layers);
@@ -239,17 +263,31 @@ test('areola_v1: an "Areolas" root with the two areola groups only, no formula g
 
 test('areolas partly outside the document are computed and written inside the document', async t => {
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 300, height: 300 } });
+    // The stencil layer reaches past the left canvas edge; Photoshop keeps such pixels on the layer.
+    const full = support.paintShapes([
+        { color: support.BLUE, center: [8, 150], radii: [30, 22], fade: 4 },
+        { color: support.YELLOW, center: [14, 150], radii: [7, 7] }
+    ]);
+    assert.ok(full.left < 0);
+    const stencil = await support.addStencil(harness.fake, { pixels: full });
     const taskId = await harness.startTask();
     const start = await harness.call('ps_skin_texture_start', {
         task_id: taskId, request_id: 'edge', recipe: 'areola_v1', px_per_mm: 4,
-        rect: { x: 0, y: 0, width: 300, height: 300 },
+        rect: { x: 0, y: 0, width: 300, height: 300 }, areola_mask: { layer_id: stencil.id },
         fields: { areolas: [{ areola: { center: [8, 150], radii: [30, 22], angleDeg: 0 }, nipple: [14, 150], nippleRadiusPx: 7 }] }
     });
     assert.equal(start.isError, false, start.text);
     const ready = await harness.waitForPhase(taskId, start.json.job_id, 'ready');
-    // The box 8 +- 45 + 2 is cut by the left document edge, not by a rect.
-    // Half-extents 45 x 33 (1.5 scales) plus the 2 pixel margin: x 0..55 (cut by the edge), y 115..185.
-    assert.deepEqual(ready.areolas.region, { x: 0, y: 115, width: 55, height: 70 });
+    // Only the paint on the canvas is read: the region is cut by the left document edge.
+    const visibleOnly = { left: 0, top: full.top, width: full.width + full.left, height: full.height, data: new Uint8Array((full.width + full.left) * full.height * 4) };
+    for (let y = 0; y < full.height; y++) {
+        for (let x = 0; x < visibleOnly.width; x++) {
+            const from = (y * full.width + x - full.left) * 4, to = (y * visibleOnly.width + x) * 4;
+            visibleOnly.data.set(full.data.subarray(from, from + 4), to);
+        }
+    }
+    assert.deepEqual(ready.areolas.region, alphaBounds(visibleOnly));
+    assert.equal(ready.areolas.region.x, 0);
     const applied = await harness.call('ps_skin_texture_apply', applyArgs(taskId, start.json.job_id));
     assert.equal(applied.isError, false, applied.text);
     for (const layer of applied.json.apply.layers) {
@@ -260,21 +298,25 @@ test('areolas partly outside the document are computed and written inside the do
 
 test('an areola cut by the rect, or outside the document, is refused at start with a code and nothing is computed', async t => {
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
+    const stencil = await support.addStencil(harness.fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const cut = await harness.call('ps_skin_texture_start', {
         task_id: taskId, request_id: 'cut', px_per_mm: 4, rect: { x: 280, y: 200, width: 100, height: 100 },
-        fields: { areolas: twoAreolas().slice(0, 1) }
+        areola_mask: { layer_id: stencil.id }, fields: { areolas: twoAreolas().slice(0, 1) }
     });
     assert.equal(cut.isError, true);
     assert.equal(cut.json.error.code, 'AREOLA_OUTSIDE_RECT');
-    assert.match(cut.json.error.message, /for example \{/);
+    assert.match(cut.json.error.message, /A rect that contains it: \{/);
+    // Paint that lies only outside the canvas is no stencil at all.
+    const away = await support.addStencil(harness.fake, { name: 'far away', shapes: [
+        { color: support.BLUE, center: [5000, 5000], radii: [30, 20] }
+    ] });
     const gone = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'gone', px_per_mm: 4, rect: RECT,
-        fields: { areolas: [{ areola: { center: [5000, 5000], radii: [30, 20] } }] }
+        task_id: taskId, request_id: 'gone', px_per_mm: 4, rect: RECT, areola_mask: { layer_id: away.id }
     });
     assert.equal(gone.isError, true);
-    assert.equal(gone.json.error.code, 'AREOLA_OUTSIDE_DOCUMENT');
-    assert.equal(harness.fake.doc.layers.length, 1);
+    assert.equal(gone.json.error.code, 'AREOLA_STENCIL_EMPTY');
+    assert.equal(harness.fake.doc.layers.length, 3, 'Background and the two stencil layers');
     assert.equal(harness.fake.state.historySteps.length, 0);
 });
 
@@ -299,11 +341,13 @@ test('a missing areola binary refuses only the request with areolas, naming vari
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
     const { fake } = harness;
     const restore = patchBinary(t, 'gemini4_areola.wasm', () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); });
+    const stencil = await support.addStencil(fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const scriptsBefore = fake.state.scripts.length;
 
     const refused = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'with-areolas', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() }
+        task_id: taskId, request_id: 'with-areolas', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() },
+        areola_mask: { layer_id: stencil.id }
     });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.json.error.code, 'AREOLA_CORE_UNAVAILABLE');
@@ -314,7 +358,8 @@ test('a missing areola binary refuses only the request with areolas, naming vari
     assert.equal(harness.ownFiles().length, 0, 'no exchange file');
     // The same refusal for the areolas-only recipe.
     const only = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'only-areolas', recipe: 'areola_v1', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() }
+        task_id: taskId, request_id: 'only-areolas', recipe: 'areola_v1', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() },
+        areola_mask: { layer_id: stencil.id }
     });
     assert.equal(only.json.error.code, 'AREOLA_CORE_UNAVAILABLE');
     assert.equal(fake.state.scripts.length, scriptsBefore);
@@ -337,9 +382,11 @@ test('a different areola binary is refused by its SHA-256, and no other variant 
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
     const { fake } = harness;
     patchBinary(t, 'fable_areola.wasm', () => Buffer.from('an altered private build'));
+    const stencil = await support.addStencil(fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const refused = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'altered', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() }
+        task_id: taskId, request_id: 'altered', rect: RECT, px_per_mm: 4, fields: { areolas: twoAreolas() },
+        areola_mask: { layer_id: stencil.id }
     });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.json.error.code, 'AREOLA_CORE_UNAVAILABLE');
@@ -348,7 +395,7 @@ test('a different areola binary is refused by its SHA-256, and no other variant 
     assert.match(refused.json.error.message, /SHA-256/i);
     assert.match(refused.json.error.message, /ab076519d68e83631322db439fefce090701aa95785bf784e8625fb9d372a864/, 'the pinned hash is named');
     assert.equal(fake.state.scripts.length, 0);
-    assert.equal(fake.doc.layers.length, 1);
+    assert.equal(fake.doc.layers.length, 2, 'the Background and the stencil, nothing else');
 });
 
 for (const historyAvailable of [false, true]) {
@@ -367,9 +414,11 @@ for (const historyAvailable of [false, true]) {
             }
         });
         const { fake } = harness;
+        // The person's stencil is part of the scene the rollback must give back untouched.
+        const stencil = await support.addStencil(fake, { shapes: twoAreolaShapes() });
         const originals = support.flattenLayers(fake.doc.layers);
         const sceneBefore = support.snapshotLayerTree(fake.doc.layers);
-        const { taskId, jobId } = await computeJob(harness);
+        const { taskId, jobId } = await computeJob(harness, {}, { stencil });
 
         // The common mask is call 1 and the cut-outs are calls 2 and 3: fail the second cut-out.
         fake.state.failPutLayerMaskOnLayerName = 'Formula 2';
@@ -386,6 +435,8 @@ for (const historyAvailable of [false, true]) {
         assert.equal(now.length, originals.length, `layers left: ${now.map(l => l.name).join(', ')}`);
         for (const layer of originals) assert.ok(now.includes(layer), `${layer.name} must still be the same object`);
         assert.deepEqual(support.snapshotLayerTree(fake.doc.layers), sceneBefore);
+        assert.equal(stencil.visible, true, 'the stencil is as visible as before');
+        assert.equal(stencil.parent, null, 'and still at the root');
         assert.equal(fake.findLayerByName(`Skin [${jobId}] seed 1`), null);
         for (const variant of AREOLA_VARIANTS) assert.equal(fake.findLayerByName(variant.group), null);
         for (const name of FORMULA_GROUP_NAMES) assert.equal(fake.findLayerByName(name), null);

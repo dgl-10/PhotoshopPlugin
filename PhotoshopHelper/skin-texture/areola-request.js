@@ -13,6 +13,7 @@
 
 const { AREOLA_RECIPE, AREOLA_DEFINITIONS, AREOLA_COMPONENTS, CUTOUT_OUTPUT, FIXED_AREOLA_PARAMS } = require('./areola-definitions');
 const geometry = require('./areola-geometry');
+const { containsRect, unionRect } = require('./areola-stencil');
 
 /** Kinds of origin a parameter can have; the job result repeats them so nobody mistakes an estimate for a measurement. */
 const SOURCE_KINDS = Object.freeze(['measured', 'given', 'estimated', 'default']);
@@ -61,7 +62,7 @@ function normalizeSources(raw, suppliedParams, fail, hasAreolas = true) {
  */
 function checkAreolaStrength(params, hasAreolas, fail) {
     if (params.areolaStrength === undefined) return hasAreolas ? 1 : undefined;
-    if (!hasAreolas) fail('INVALID_PARAMS', 'params.areolaStrength needs fields.areolas.');
+    if (!hasAreolas) fail('INVALID_PARAMS', 'params.areolaStrength needs areola_mask.layer_id, the areola stencil.');
     const value = params.areolaStrength;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 20) {
         fail('INVALID_PARAMS', 'params.areolaStrength must be a number from 0 to 20 (1 is the variants\' default).');
@@ -82,6 +83,7 @@ function checkAreolaStrength(params, hasAreolas, fail) {
  */
 function layoutFor(recipe, hasAreolas, skinComponents) {
     const skin = recipe !== AREOLA_RECIPE;
+    // Which areola group starts visible comes from the pins (areola-definitions.js).
     const components = [...(hasAreolas ? AREOLA_COMPONENTS : []), ...(skin ? skinComponents : [])];
     return { components, cutout: skin && hasAreolas, skin, areolas: hasAreolas };
 }
@@ -102,20 +104,34 @@ function outputsOf(layout) {
  * @param {number} pxPerMm
  * @param {{seed: number, azimuthDeg: number, elevationDeg: number}} params - Resolved recipe params.
  * @param {number} strength - Areola strength.
+ * @param {object} mask - The read stencil { rect, weights }: every areola job has one (task35).
  * @returns {{ region: object, requests: object }}
- * @throws {AreolaGeometryError} When an areola is outside the document or crosses rect.
+ * @throws {AreolaGeometryError} When the painted stencil reaches outside rect.
  */
-function buildAreolaRequests(areolas, document, rect, pxPerMm, params, strength) {
-    const region = geometry.areolaRegion(areolas, document, rect);
+function buildAreolaRequests(areolas, document, rect, pxPerMm, params, strength, mask) {
+    if (!mask || !mask.rect) throw new geometry.AreolaGeometryError('AREOLA_STENCIL_REQUIRED', 'Areolas need the read blue/yellow stencil.');
+    const bounds = mask.rect;
+    if (!containsRect(rect, bounds)) {
+        throw new geometry.AreolaGeometryError('AREOLA_OUTSIDE_RECT',
+            `The painted stencil ${JSON.stringify(bounds)} reaches outside rect ${JSON.stringify(rect)}. A rect that contains it: ${JSON.stringify(unionRect(rect, bounds))}.`);
+    }
+    // Both outputs are confined to the stencil. A hidden or inferred oval can extend
+    // beyond this patch, including on a tightly cropped nipple-only job.
+    const region = { rect: { ...bounds }, boxes: [{ ...bounds }] };
     const requests = {};
-    for (const id of Object.keys(AREOLA_DEFINITIONS)) {
+    for (const { id, areolaInput } of Object.values(AREOLA_DEFINITIONS)) {
+        // The whole section 10 input remains the same for v1, including pixel locations and
+        // radius. Contract section 11 fields go only to variants declaring areolaInput: 2.
+        const records = areolas.map(record => areolaInput === 2 ? record : {
+            areola: record.areola, nipple: record.nipple, nippleRadiusPx: record.nippleRadiusPx
+        });
         requests[id] = {
             width: region.rect.width, height: region.rect.height,
             document: { width: document.width, height: document.height },
             rect: { ...region.rect },
             pxPerMm, seed: params.seed,
             lighting: { azimuthDeg: params.azimuthDeg, elevationDeg: params.elevationDeg },
-            fields: { areolas: JSON.parse(JSON.stringify(areolas)) },
+            fields: { areolas: records },
             params: { strength, ...FIXED_AREOLA_PARAMS }
         };
     }

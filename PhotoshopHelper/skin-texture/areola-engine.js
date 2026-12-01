@@ -6,22 +6,22 @@
  * before minutes of skin computation are spent.
  *
  * The two variants run one after another, each in its own disposable worker, on the same
- * request. When the job also computes the general skin, the coordinator then builds the soft
- * cut-out mask from the two reported transition bands (areola-geometry.js buildCutout) and
- * encodes it in the same exchange format as the layers.
+ * patch, the rectangle of the painted stencil. The stencil goes to v2 variants as their input;
+ * v1 layers are clipped to it in their worker. The general skin cut-out follows the stencil.
  */
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { AREOLA_DEFINITIONS, CUTOUT_OUTPUT } = require('./areola-definitions');
-const geometry = require('./areola-geometry');
+const { placeWeights, stencilCutout } = require('./areola-stencil');
 const exchange = require('./exchange');
 
 /** Version of Helper's own cut-out construction; it travels in the exchange header. */
 const CUTOUT_VERSION = 1;
 
 /** Wait for one variant's result, then for its worker to end, before the next one starts. */
-async function computeVariant(variantId, request, meta, postProgress) {
-    const worker = new Worker(path.join(__dirname, 'areola-worker.js'), { workerData: { variantId, request, meta } });
+async function computeVariant(variantId, request, meta, mask, postProgress) {
+    const worker = new Worker(path.join(__dirname, 'areola-worker.js'), { workerData: { variantId, request, meta, mask } });
     try {
         return await new Promise((resolve, reject) => {
             let answered = false;
@@ -52,6 +52,13 @@ async function computeVariant(variantId, request, meta, postProgress) {
 async function computeAreolas(areola, meta, postProgress = () => {}) {
     const files = {}, checksums = {}, stats = {}, timings = {}, cores = {}, memory = {}, bands = {};
     const transfer = [];
+    const rect = areola.region.rect;
+    if (!areola.mask) throw new Error('Areolas need the read stencil.');
+    postProgress('build areola stencil');
+    const stencil = placeWeights(areola.mask, rect);
+    // Record exactly what reached the v2 ABI, without retaining the pixels in job status.
+    const maskInfo = { width: rect.width, height: rect.height, byteLength: stencil.byteLength,
+        sha256: createHash('sha256').update(stencil).digest('hex') };
     for (const definition of Object.values(AREOLA_DEFINITIONS)) {
         const request = areola.requests[definition.id];
         if (!request) throw new Error(`Missing request for ${definition.id}`);
@@ -59,7 +66,7 @@ async function computeAreolas(areola, meta, postProgress = () => {}) {
         const started = performance.now();
         let result;
         try {
-            result = await computeVariant(definition.id, request, meta, postProgress);
+            result = await computeVariant(definition.id, request, meta, stencil, postProgress);
         } catch (error) {
             // Name the comparison the author knows, so the failing variant is clear.
             throw new Error(`Areola variant ${definition.label} (${definition.variant} ${definition.variantVersion}): ${error.message}`);
@@ -67,6 +74,7 @@ async function computeAreolas(areola, meta, postProgress = () => {}) {
         Object.assign(files, result.files);
         Object.assign(checksums, result.checksums);
         stats[definition.id] = result.stats;
+        if (definition.areolaInput === 2) stats[definition.id].areolaMask = maskInfo;
         cores[definition.id] = result.core;
         memory[definition.id] = result.memory;
         bands[definition.id] = result.bands;
@@ -78,9 +86,8 @@ async function computeAreolas(areola, meta, postProgress = () => {}) {
     if (areola.cutout) {
         postProgress(`compute ${CUTOUT_OUTPUT}`);
         const started = performance.now();
-        const records = Object.values(areola.requests)[0].fields.areolas;
-        const mask = geometry.buildCutout(records, Object.values(bands), areola.region.rect);
-        const bytes = exchange.encode({ ...meta, rect: areola.region.rect, output: CUTOUT_OUTPUT,
+        const mask = stencilCutout(stencil);
+        const bytes = exchange.encode({ ...meta, rect, output: CUTOUT_OUTPUT,
             formula_id: CUTOUT_OUTPUT, formula_version: CUTOUT_VERSION, bands }, mask);
         files[CUTOUT_OUTPUT] = bytes;
         checksums[CUTOUT_OUTPUT] = exchange.checksums(mask);

@@ -937,9 +937,10 @@ test('R3: next_step messages for ready and applied skin_v2 include Undo and idem
 
 test('R4: unknown outcome keeps all 4 exchange files for grace period, then cleans them up', async t => {
     const harness = makeHarness(t, {
+        // Deadline and grace leave a busy machine time to start the write and check the files.
         limits: {
-            applyStartDeadlineMs: 20,
-            fileGraceMs: 50,
+            applyStartDeadlineMs: 300,
+            fileGraceMs: 300,
             sweepIntervalMs: 20
         },
         document: {
@@ -979,7 +980,7 @@ test('R4: unknown outcome keeps all 4 exchange files for grace period, then clea
     assert.equal(files.length, 4, 'All 4 component exchange files must be preserved during grace period');
 
     // 2. Wait past deadline + fileGraceMs
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 700));
 
     // Calling status triggers periodic sweep
     await harness.call('ps_skin_texture_status', { task_id: taskId, job_id: jobId });

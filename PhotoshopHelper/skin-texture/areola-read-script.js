@@ -1,18 +1,17 @@
 'use strict';
 
 /**
- * Read-only Photoshop script for task20: hand Helper the pixels it measures areolas on, through a
- * file in the plugin's data folder (the same folder the texture exchange files use, in the other
+ * Read-only Photoshop script: hand Helper the pixels of the blue/yellow areola stencil layer through
+ * a file in the plugin's data folder (the same folder the texture exchange files use, in the other
  * direction). The agent receives Helper's numbers, never these pixels.
  *
- * Two modes:
- * - "selection": the active selection as a gray mask, reduced so its longer side is at most
- *   maxSide (Photoshop scales it; the map back to document pixels is in the header);
- * - "image": the composite of a document area as 8-bit sRGB, reduced the same way.
+ * The stencil can be any transparent pixel layer, wherever it lies in the Layers panel (task35). Its
+ * pixels are read at full size in 8-bit sRGB with straight alpha; the layer's own opacity, fill and
+ * visibility are display settings and do not change them.
  *
  * File layout: "SKAR0001", uint32 little-endian header length H, H bytes of ASCII JSON header
  * { kind, width, height, components, componentSize, sourceBounds }, then the samples, row-major,
- * chunky, 8 or 16 bits per sample (16-bit little-endian, Photoshop's range 0..32768).
+ * chunky, 8 bits per sample.
  *
  * The script changes nothing in the document. Helper deletes the file after reading it.
  */
@@ -31,49 +30,58 @@ function newReadFileName() {
 
 /**
  * @param {object} expect
- * @param {'selection'|'image'} expect.mode
  * @param {string} expect.fileName - From newReadFileName.
- * @param {number} expect.maxSide - Longest side of the returned grid.
- * @param {{left: number, top: number, right: number, bottom: number}} [expect.bounds] - Image area.
+ * @param {number} expect.layerId - The stencil layer.
+ * @param {number} expect.maxPixels - Largest stencil area read.
+ * @param {{id: number, width: number, height: number}} [expect.document] - The document the job checked.
  * @returns {string} UXP script for agent_execute_script.
  */
 function buildReadScript(expect) {
-    return `// Skin texture: read ${expect.mode === 'selection' ? 'the selection' : 'document pixels'} for local areola measurement.
+    return `// Skin texture: read the areola stencil layer for local measurement.
 // Built by PhotoshopHelper/skin-texture/areola-read-script.js. Read-only. Do not edit or resend by hand.
 const EXPECT = ${JSON.stringify(expect)};
 const uxp = require('uxp');
 const folder = await uxp.storage.localFileSystem.getDataFolder();
 const facts = { id: doc.id, width: doc.width, height: doc.height };
-function reduceTo(width, height) {
-    const scale = Math.max(width, height) / EXPECT.maxSide;
-    return scale > 1 ? { width: Math.max(1, Math.round(width / scale)), height: Math.max(1, Math.round(height / scale)) } : null;
+if (EXPECT.document && (facts.id !== EXPECT.document.id || facts.width !== EXPECT.document.width || facts.height !== EXPECT.document.height)) {
+    return { ok: false, code: 'STALE_DOCUMENT', message: 'The document changed before the areola stencil could be read.' };
 }
-let result = null, header = null;
-if (EXPECT.mode === 'selection') {
-    let bounds = null;
-    try { bounds = doc.selection ? doc.selection.bounds : null; } catch (e) { bounds = null; }
-    if (!bounds) return { ok: false, code: 'NO_SELECTION', message: 'The document has no active selection.', document: facts };
-    // The selection may extend past the canvas; only the canvas part can hold an areola.
-    const b = { left: Math.max(0, Math.floor(bounds.left)), top: Math.max(0, Math.floor(bounds.top)),
-        right: Math.min(doc.width, Math.ceil(bounds.right)), bottom: Math.min(doc.height, Math.ceil(bounds.bottom)) };
-    if (b.right <= b.left || b.bottom <= b.top) return { ok: false, code: 'NO_SELECTION', message: 'The selection lies outside the canvas.', document: facts };
-    const options = { documentID: doc.id, sourceBounds: b };
-    const target = reduceTo(b.right - b.left, b.bottom - b.top);
-    if (target) options.targetSize = target;
-    result = await imaging.getSelection(options);
-    if (!result || !result.imageData) return { ok: false, code: 'NO_SELECTION', message: 'The selection could not be read.', document: facts };
-} else {
-    const b = EXPECT.bounds;
-    const options = { documentID: doc.id, sourceBounds: b, componentSize: 8, colorSpace: 'RGB',
-        colorProfile: 'sRGB IEC61966-2.1', applyAlpha: true };
-    const target = reduceTo(b.right - b.left, b.bottom - b.top);
-    if (target) options.targetSize = target;
-    result = await imaging.getPixels(options);
-    if (!result || !result.imageData) return { ok: false, code: 'PIXELS_UNREADABLE', message: 'The document pixels could not be read.', document: facts };
+const all = [];
+(function collect(container) {
+    for (const item of Array.from(container.layers || [])) {
+        all.push(item);
+        if (item.layers) collect(item);
+    }
+})(doc);
+const layer = all.find(item => item.id === EXPECT.layerId);
+if (!layer) return { ok: false, code: 'AREOLA_STENCIL_MISSING', message: 'Layer ' + EXPECT.layerId + ' is not in the document.' };
+if (layer.kind !== require('photoshop').constants.LayerKind.NORMAL || layer.isBackgroundLayer) {
+    return { ok: false, code: 'AREOLA_STENCIL_NOT_PIXELS', message: 'Layer "' + layer.name + '" is not a transparent pixel layer, so it cannot hold the stencil.' };
 }
+const paint = layer.boundsNoEffects;
+if (!paint || paint.right <= paint.left || paint.bottom <= paint.top) {
+    return { ok: false, code: 'AREOLA_STENCIL_EMPTY', message: 'Layer "' + layer.name + '" has no paint.' };
+}
+const clipped = { left: Math.max(0, paint.left), top: Math.max(0, paint.top),
+    right: Math.min(doc.width, paint.right), bottom: Math.min(doc.height, paint.bottom) };
+if (clipped.right <= clipped.left || clipped.bottom <= clipped.top) {
+    return { ok: false, code: 'AREOLA_STENCIL_EMPTY', message: 'The paint on layer "' + layer.name + '" lies outside the canvas.' };
+}
+if ((clipped.right - clipped.left) * (clipped.bottom - clipped.top) > EXPECT.maxPixels) {
+    return { ok: false, code: 'AREOLA_STENCIL_TOO_LARGE', message: 'The paint on layer "' + layer.name + '" spans '
+        + (clipped.right - clipped.left) + 'x' + (clipped.bottom - clipped.top) + ' pixels; Helper reads a stencil of at most 4096 x 4096 pixels.' };
+}
+// task35: the group holding the stencil, so a corrected stencil can replace its texture.
+const holder = layer.parent || null;
+const stencilParent = holder ? { id: holder.id, name: holder.name,
+    parentId: holder.parent ? holder.parent.id : null, parentName: holder.parent ? holder.parent.name : null } : null;
+const result = await imaging.getPixels({ documentID: doc.id, layerID: layer.id, sourceBounds: clipped, componentSize: 8,
+    colorSpace: 'RGB', colorProfile: 'sRGB IEC61966-2.1', applyAlpha: false });
+if (!result || !result.imageData) return { ok: false, code: 'PIXELS_UNREADABLE', message: 'The stencil pixels could not be read.', document: facts };
+let header = null;
 try {
-    const data = await result.imageData.getData();
-    header = { kind: EXPECT.mode, width: result.imageData.width, height: result.imageData.height,
+    const data = await result.imageData.getData({ chunky: true });
+    header = { kind: 'markup', width: result.imageData.width, height: result.imageData.height,
         components: result.imageData.components, componentSize: data instanceof Uint16Array ? 16 : 8,
         sourceBounds: { left: +result.sourceBounds.left, top: +result.sourceBounds.top,
             right: +result.sourceBounds.right, bottom: +result.sourceBounds.bottom } };
@@ -89,7 +97,7 @@ try {
 } finally {
     result.imageData.dispose();
 }
-return { ok: true, file: EXPECT.fileName, folder: folder.nativePath, header, document: facts };
+return { ok: true, file: EXPECT.fileName, folder: folder.nativePath, header, document: facts, stencilParent };
 `;
 }
 
@@ -97,7 +105,7 @@ return { ok: true, file: EXPECT.fileName, folder: folder.nativePath, header, doc
  * Read and remove one file written by the script. The folder must be the plugin data folder the
  * script reported; the name must be the one Helper chose.
  *
- * @returns {{ header: object, samples: Uint8Array|Uint16Array }}
+ * @returns {{ header: object, samples: Uint8Array }}
  */
 function takeReadFile(folder, fileName) {
     if (!fileName.startsWith(FILE_PREFIX) || path.basename(fileName) !== fileName) throw new Error('Unexpected read file name.');
@@ -113,13 +121,16 @@ function takeReadFile(folder, fileName) {
     const header = JSON.parse(bytes.toString('latin1', 12, 12 + length));
     const start = 12 + length;
     const count = header.width * header.height * header.components;
-    const size = header.componentSize === 16 ? 2 : 1;
-    if (bytes.length !== start + count * size) throw new Error(`The read file has ${bytes.length - start} sample bytes instead of ${count * size}.`);
+    if (header.componentSize !== 8 || bytes.length !== start + count) {
+        throw new Error(`The read file has ${bytes.length - start} sample bytes instead of ${count} 8-bit samples.`);
+    }
     const body = bytes.subarray(start);
-    const samples = size === 2
-        ? new Uint16Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.length))
-        : new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.length));
-    return { header, samples };
+    return { header, samples: new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.length)) };
 }
 
-module.exports = { MAGIC, FILE_PREFIX, newReadFileName, buildReadScript, takeReadFile };
+/** Clean up a read file even when a response cannot be accepted by the caller. */
+function removeReadFile(folder, fileName) {
+    if (fileName.startsWith(FILE_PREFIX) && path.basename(fileName) === fileName) fs.rmSync(path.join(folder, fileName), { force: true });
+}
+
+module.exports = { MAGIC, FILE_PREFIX, newReadFileName, buildReadScript, takeReadFile, removeReadFile };

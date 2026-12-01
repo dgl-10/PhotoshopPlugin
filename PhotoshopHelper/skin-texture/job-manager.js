@@ -85,7 +85,11 @@ const faceMap = require('./face-map');
 // task20: areola variants; a job without areolas takes exactly the task15 values from these.
 const areolaCores = require('./areola-cores');
 const areolaJob = require('./areola-job');
-const areolaFind = require('./areola-find');
+const areolaMarkup = require('./areola-markup');
+// task35: the stencil layer tool (prepare, show, and the agent's shapes on empty pixels).
+const areolaStencilLayer = require('./areola-stencil-layer');
+// task35: a corrected stencil inside an earlier group redoes that group in place.
+const areolaReplace = require('./areola-replace');
 // task31: body part folders inside one common Skin; a job without body_part is unchanged.
 const bodyParts = require('./body-parts');
 const bodyPartJob = require('./body-part-job');
@@ -652,9 +656,37 @@ function createSkinTextureJobs({
             // task31: a body part's rect gets its margin now that the document size is known.
             bodyPartJob.widenRect(job.request, { width: d.width, height: d.height },
                 { marginMm: options.bodyRectMarginMm, minMarginPx: options.bodyRectMinMarginPx });
-            normalized = adapter.normalizeForDocument(job.request, { width: d.width, height: d.height });
+            const document = { id: d.id, width: d.width, height: d.height };
+            const layerId = job.request.areolaMask?.layer_id;
+            let painted = null;
+            if (layerId) {
+                const rect = job.request.rect;
+                if (rect.x + rect.width > d.width || rect.y + rect.height > d.height) {
+                    throw new adapter.SkinRequestError('RECT_OUTSIDE_DOCUMENT', `rect does not fit the ${d.width}x${d.height} document.`);
+                }
+                const anchors = (job.request.fields?.areolas || []).map(hint => hint.areola?.center || hint.nipple).filter(Boolean);
+                painted = await areolaMarkup.readMarkup(transport, { document, layerId, folder,
+                    nativeFolder: result.dataFolder, timeout: options.probeTimeoutMs, anchors });
+                job.replaces = areolaReplace.findReplacement(job, painted.stencilParent);
+                areolaReplace.adoptSeed(job);
+                // This is a second bridge round trip. Recheck the same invariants as after the
+                // document probe so a late answer cannot restart a cancelled or invalidated job.
+                if (job.phase !== 'checking_document') return;
+                if (activeRuntimeId() !== runtimeBefore) {
+                    failJob(job, 'RUNTIME_CHANGED', 'The Photoshop plugin runtime changed while the stencil was being read. Start again.', true);
+                    return;
+                }
+            }
+            normalized = adapter.normalizeForDocument(job.request, document, painted);
         } catch (error) {
-            failJob(job, error.code || 'INVALID_REQUEST', error.message, false);
+            if (job.phase !== 'checking_document') return;
+            if (job.request.areolaMask?.layer_id && !(error instanceof adapter.SkinRequestError)) {
+                const failure = classifyTransportError(error, transport);
+                if (failure.documentClosed && typeof transport.onDocumentClosed === 'function') transport.onDocumentClosed();
+                failJob(job, failure.code, failure.message, !failure.documentClosed && failure.code !== 'TASK_NOT_BOUND');
+            } else {
+                failJob(job, error.code || 'INVALID_REQUEST', error.message, false);
+            }
             return;
         }
 
@@ -705,6 +737,12 @@ function createSkinTextureJobs({
                 areola: job.areola,
                 meta
             });
+            // The coordinator owns these pixels after worker creation. Status uses only the
+            // recorded mask identity, so finished jobs need not retain the paint buffer.
+            if (job.areola?.mask) {
+                const { mask, ...summary } = job.areola;
+                job.areola = summary;
+            }
         } catch (error) {
             failJob(job, 'WORKER_FAILED', `The computation could not be started: ${error.message}`);
             return;
@@ -822,16 +860,21 @@ function createSkinTextureJobs({
         }
         if (job.apply && job.apply.state !== 'not_applied') return { job };
 
-        if (!maskSource || typeof maskSource !== 'object') {
+        // task35: redoing a group in place reuses its mask and, for a body part, its common Skin.
+        const replaceDefaults = areolaReplace.applyDefaults(job, maskSource, placement && placement.skinGroupId,
+            placement && placement.seedChangeConfirmed);
+        maskSource = replaceDefaults.maskSource;
+        placement = { ...placement, skinGroupId: replaceDefaults.skinGroupId, seedChangeConfirmed: replaceDefaults.seedChangeConfirmed };
+        if ((maskSource == null && job.request.layout.skin) || (maskSource != null && typeof maskSource !== 'object')) {
             throw new adapter.SkinRequestError(
                 'MASK_SOURCE_REQUIRED',
                 'mask_source is required: { kind: "selection" } or { kind: "layer_mask", layer_id: <integer> }.'
             );
         }
-        if (maskSource.kind !== 'selection' && maskSource.kind !== 'layer_mask') {
+        if (maskSource && maskSource.kind !== 'selection' && maskSource.kind !== 'layer_mask') {
             throw new adapter.SkinRequestError('INVALID_MASK_SOURCE', 'mask_source.kind must be "selection" or "layer_mask".');
         }
-        if (maskSource.kind === 'layer_mask' && !Number.isInteger(maskSource.layer_id)) {
+        if (maskSource?.kind === 'layer_mask' && !Number.isInteger(maskSource.layer_id)) {
             throw new adapter.SkinRequestError('INVALID_MASK_SOURCE', 'mask_source.layer_id must be an integer layer ID.');
         }
         const skinGroupId = bodyPartJob.checkPlacement(job, placement && placement.skinGroupId);
@@ -1045,6 +1088,9 @@ function createSkinTextureJobs({
             maskSource: attempt.maskSource,
             components: expectation.components,
             masks: expectation.masks,
+            ...(job.request.areolaMask?.layer_id ? { areolaStencil: { id: job.request.areolaMask.layer_id,
+                name: areolaStencilLayer.STENCIL_LAYER_NAME } } : {}),
+            replaceGroup: areolaReplace.expectation(job, faceMap.LAYER_NAME),
             faceMap: mapExpectation,
             rootName: expectation.rootName,
             part: bodyPartJob.applyPart(job, attempt),
@@ -1135,7 +1181,11 @@ function createSkinTextureJobs({
                 'SKIN_GROUP_READ_FAILED',
                 'SKIN_GROUP_HAS_MASK',
                 // task31: the part's seed differs from the common Skin's; apply again only with the person's yes.
-                'SEED_MISMATCH'
+                'SEED_MISMATCH',
+                // task35: the group a redo would replace is gone or its mask cannot be reused; apply again with mask_source.
+                'REPLACED_GROUP_MISSING',
+                'REPLACED_GROUP_NO_MASK',
+                'REPLACED_GROUP_MASK_OFF'
             ].includes(r.code);
             return { state: 'not_applied', retryable, code: r.code || 'WRITE_REFUSED', message };
         }
@@ -1448,8 +1498,12 @@ function createSkinTextureJobs({
                 return 'Helper is reading the document facts from Photoshop. Call ps_skin_texture_status in a few seconds.';
             case 'computing':
                 return 'Computing. Call ps_skin_texture_status again in 5-10 seconds; large areas can take a minute or more. Nothing is written until you call ps_skin_texture_apply.';
-            case 'ready':
-                return `Call ps_skin_texture_apply with job_id "${job.id}" and mask_source ({ kind: "selection" } or { kind: "layer_mask", layer_id: <id> }) to write the Skin group. The result is kept until ${iso(job.times.expiresAt)}.${bodyPartJob.readyText(job)}`;
+            case 'ready': {
+                const placement = job.request.layout.skin && !job.replaces
+                    ? ' and mask_source ({ kind: "selection" } or { kind: "layer_mask", layer_id: <id> }) to write the Skin group'
+                    : job.request.layout.skin ? '' : ' to write the Areolas group';
+                return `Call ps_skin_texture_apply with job_id "${job.id}"${placement}. The result is kept until ${iso(job.times.expiresAt)}.${bodyPartJob.readyText(job)}${areolaReplace.readyText(job)}`;
+            }
             case 'preparing_write':
                 return 'Helper is handing the texture file over; the write has NOT been sent to Photoshop yet. '
                     + 'ps_skin_texture_cancel now still stops it with no change to the document. Call '
@@ -1529,13 +1583,16 @@ function createSkinTextureJobs({
         const areolas = areolaJob.describeAreolas(job);
         if (areolas) out.areolas = areolas;
         if (job.request.sources) out.sources = job.request.sources;
+        const replaces = areolaReplace.describe(job);
+        if (replaces) out.replaces = replaces;
         const part = bodyPartJob.describe(job);
         if (part) out.body_part = part;
         if (job.request.fields) out.fields = job.request.fields;
         if (job.request.params) out.recipe_params = job.request.params;
         // task31: whether the seed came with the request or is this task's random one.
         if (job.request.params && typeof job.request.seedGiven === 'boolean') {
-            out.seed_source = job.request.seedGiven ? 'request' : 'chosen by Helper for this task';
+            out.seed_source = job.request.seedGiven ? 'request'
+                : job.request.seedFrom === 'replaced group' ? 'kept from the group this job replaces' : 'chosen by Helper for this task';
         }
 
         if (job.phase === 'computing' && job.progress) {
@@ -1594,13 +1651,24 @@ function createSkinTextureJobs({
     }
 
     /**
-     * task20: measure areolas on the task's document (ps_skin_texture_find_areolas). It keeps no
-     * job and writes nothing; it lives here so the installed build's refusing stand-in refuses it
-     * together with the other skin texture tools.
+     * task35: prepare or show the stencil layer, optionally drawing the agent's shapes on its
+     * empty pixels, without starting a texture job (ps_skin_texture_areola_stencil).
      */
-    async function findAreolas(task, args, transport) {
+    async function areolaStencil(task, args, transport) {
         if (disposed) throw new adapter.SkinRequestError('SHUTTING_DOWN', 'Helper is quitting.');
-        return areolaFind.findAreolas(transport, args);
+        const { layerId, shapes } = areolaStencilLayer.normalizeStencilArgs(args || {});
+        const historyName = shapes ? 'skin texture: draw on the areola stencil' : 'skin texture: prepare the areola stencil';
+        const answer = await transport.run(areolaStencilLayer.buildStencilScript({ layerId, shapes }), historyName, options.probeTimeoutMs);
+        const result = answer?.result;
+        if (result?.ok === false && typeof result.code === 'string') {
+            const error = new adapter.SkinRequestError(result.code, result.message);
+            if (result.rect) error.details = { layer_id: result.layer_id, rect: result.rect };
+            throw error;
+        }
+        if (result?.ok !== true || !Number.isSafeInteger(result.layer_id)) {
+            throw new adapter.SkinRequestError('AREOLA_STENCIL_FAILED', 'Photoshop did not confirm the stencil layer. Check the Layers panel before trying again.');
+        }
+        return { ...result, next_step: `Blue marks the visible areola, yellow the visible nipple (X swaps the colours); a side may have only one of them. Paint already on the layer is the person's and stays as it is. When the stencil is finished, pass areola_mask: { layer_id: ${result.layer_id} } to ps_skin_texture_start.` };
     }
 
     /**
@@ -1618,7 +1686,7 @@ function createSkinTextureJobs({
         status,
         apply,
         cancel,
-        findAreolas,
+        areolaStencil,
         bodyPartsGuide,
         dispose,
         describe,

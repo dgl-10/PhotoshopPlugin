@@ -314,15 +314,17 @@ test('margin: a chest with an areola band that sticks out of the agent\'s rect (
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
     const taskId = await taskWithGuide(harness);
     const one = [support.twoAreolas()[0]];
-    // The areola band (about 300 +- 62, 250 +- 47) sticks out of this rect on every side.
+    // The painted areola (about 300 +- 39, 250 +- 31) sticks out of this rect on every side.
     const rect = { x: 280, y: 230, width: 40, height: 40 };
+    const stencil = await support.addStencil(harness.fake, { shapes: support.twoAreolaShapes().slice(0, 2) });
     const plain = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'plain', rect, px_per_mm: 4, fields: { areolas: one }
+        task_id: taskId, request_id: 'plain', rect, px_per_mm: 4, fields: { areolas: one }, areola_mask: { layer_id: stencil.id }
     });
     const chest = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'chest', rect, px_per_mm: 4, body_part: 'chest', fields: { areolas: one }
+        task_id: taskId, request_id: 'chest', rect, px_per_mm: 4, body_part: 'chest', fields: { areolas: one },
+        areola_mask: { layer_id: stencil.id }
     });
-    assert.equal(plain.json.error.code, 'AREOLA_OUTSIDE_RECT', 'without body_part the band outside the rect is refused as before');
+    assert.equal(plain.json.error.code, 'AREOLA_OUTSIDE_RECT', 'without body_part the paint outside the rect is refused as before');
     assert.equal(chest.isError, false, chest.text);
     assert.deepEqual(chest.json.body_part.requested_rect, rect);
     const ready = await harness.waitForPhase(taskId, chest.json.job_id, 'ready');
