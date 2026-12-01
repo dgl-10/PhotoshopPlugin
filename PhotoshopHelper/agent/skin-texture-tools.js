@@ -20,7 +20,7 @@
 const { SkinRequestError } = require('../skin-texture/core-adapter');
 const { RECIPES, DEFAULT_RECIPE } = require('../skin-texture/recipe-catalog');
 const { buildToolDescriptions, buildFaceFieldsSchema } = require('../skin-texture/recipe-tool-contract');
-// task20: areolas extend the start schema and add ps_skin_texture_find_areolas.
+// task20: areolas extend the start schema; task35 adds ps_skin_texture_areola_stencil.
 const areolaContract = require('../skin-texture/areola-tool-contract');
 // task31: body part folders extend start and apply and add ps_skin_texture_body_parts.
 const bodyPartContract = require('../skin-texture/body-part-tool-contract');
@@ -113,6 +113,7 @@ function createSkinTextureTools({
                         }, additionalProperties: false
                     },
                     fields: areolaContract.buildFieldsSchema(descriptions, buildFaceFieldsSchema(descriptions)),
+                    areola_mask: areolaContract.AREOLA_MASK_SCHEMA,
                     sources: areolaContract.SOURCES_SCHEMA,
                     recipe: { type: 'string', enum: [...RECIPES], description: descriptions.recipe },
                     ...bodyPartContract.buildStartProperties(jobs.options)
@@ -144,7 +145,7 @@ function createSkinTextureTools({
                     job_id: { type: 'string' },
                     mask_source: {
                         type: 'object',
-                        description: 'Source for the single common Skin group mask (required for the first apply of a job). '
+                        description: 'Source for the common Skin group mask (used on the first apply of a skin_v2 job). '
                             + 'Evaluated in the document at the time ps_skin_texture_apply is called, not at start. Either '
                             + '{ "kind": "selection" } (active document selection) or { "kind": "layer_mask", "layer_id": <id> } '
                             + '(existing pixel mask of a layer/group in this document). For a body part it is the mask of that part folder.',
@@ -182,7 +183,7 @@ function createSkinTextureTools({
                 additionalProperties: false
             }
         },
-        areolaContract.buildFindTool(descriptions.find),
+        areolaContract.buildStencilTool(),
         bodyPartContract.buildGuideTool(descriptions.bodyParts)
     ];
 
@@ -322,15 +323,16 @@ function createSkinTextureTools({
         }
     }
 
-    /** task20: measure areolas locally in Helper; numbers only, nothing written to the document. */
-    async function findAreolas(args) {
+    /** task35: prepare or show the stencil layer, optionally drawing the agent's shapes on its empty pixels. */
+    async function areolaStencil(args) {
         const task = tasks.require(args.task_id);
-        const refused = refuseWhileDialogPending(task, 'ps_skin_texture_find_areolas');
+        const tool = 'ps_skin_texture_areola_stencil';
+        const refused = refuseWhileDialogPending(task, tool);
         if (refused) return refused;
         if (!isChannelOpen()) return textResult(channelClosedMessage, true);
-        note(task.id, 'skin texture: measuring areolas', 'ps_skin_texture_find_areolas');
+        note(task.id, args.shapes ? 'skin texture: drawing on the areola stencil' : 'skin texture: preparing the areola stencil', tool);
         try {
-            return jsonResult(await jobs.findAreolas(task, args, transportFor(task)));
+            return jsonResult(await jobs.areolaStencil(task, { layer_id: args.layer_id, shapes: args.shapes }, transportFor(task)));
         } catch (error) {
             if (error instanceof SkinRequestError) return refusal(error);
             throw error;
@@ -355,7 +357,7 @@ function createSkinTextureTools({
             ps_skin_texture_status: status,
             ps_skin_texture_apply: apply,
             ps_skin_texture_cancel: cancel,
-            ps_skin_texture_find_areolas: findAreolas,
+            ps_skin_texture_areola_stencil: areolaStencil,
             ps_skin_texture_body_parts: bodyPartsGuide
         }
     };

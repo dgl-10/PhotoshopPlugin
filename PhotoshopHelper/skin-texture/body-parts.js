@@ -42,8 +42,8 @@ const BODY_PARTS = Object.freeze({
     chest: Object.freeze({
         folder: 'Chest',
         covers: 'From the collarbones down to the fold under the breasts, the breasts included.',
-        cut_out: 'Clothing. The areolas are cut out by Helper when fields.areolas is passed.',
-        notes: 'One folder for both sides: do not cut at the breastbone. Pass fields.areolas here to get the areola groups and the soft cut-out of the general skin under them.'
+        cut_out: 'Clothing. Helper cuts the general texture out under the areola stencil when areola_mask is passed.',
+        notes: 'One folder for both sides: do not cut at the breastbone. Pass areola_mask (the blue/yellow stencil) here to get the areola groups and the cut-out of the general skin under them.'
     }),
     abdomen: Object.freeze({
         folder: 'Abdomen',
@@ -103,7 +103,7 @@ const NO_TEXTURE_RULES = Object.freeze({
     palms: 'Palms, the palm side of the fingers, soles and heels have ridged skin: the general texture would draw a wrong pattern there. Cut them out of the hand and foot masks; a formula of their own may come later.',
     face_features: 'Lips, eyes with the eyelid rims and eyebrows get no texture: cut them out of the Face mask.',
     genitals: 'Genitals and mucosa get no texture and stay out of every mask. Bare pubic skin may be the lower edge of Abdomen, fading towards the groin; pubic hair is cut out.',
-    areolas: 'Areolas and nipples have their own formulas: pass fields.areolas with body_part "chest", or use recipe "areola_v1" and place it into the common Skin with skin_group_id at apply.',
+    areolas: 'Areolas and nipples have their own formulas and follow the blue/yellow stencil: pass areola_mask with body_part "chest", or use recipe "areola_v1" and place it into the common Skin with skin_group_id at apply.',
     not_skin: 'Hair, nails, rings, clothing, sheer stockings and gloves are not skin: keep them out of every mask.'
 });
 
@@ -150,7 +150,7 @@ function normalizeBodyPart(args, { recipe, areolaRecipe, fields }, fail) {
         fail('INVALID_BODY_PART', `recipe ${areolaRecipe} has its own folder "Areolas": leave body_part out, and place it into the common Skin with skin_group_id at ps_skin_texture_apply.`);
     }
     if (fields && fields.face && code !== 'face') fail('INVALID_FIELDS', `fields.face belongs to body_part "face", not "${code}".`);
-    if (fields && fields.areolas && code !== 'chest') fail('INVALID_FIELDS', `fields.areolas belongs to body_part "chest", not "${code}".`);
+    if (fields && fields.areolas && code !== 'chest') fail('INVALID_FIELDS', `The areola stencil belongs to body_part "chest", not "${code}".`);
     let name = part.folder;
     if (args.part_name !== undefined) {
         const trimmed = typeof args.part_name === 'string' ? args.part_name.trim() : '';
@@ -201,7 +201,7 @@ function buildGuide(minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
             'Only visible skin gets a folder. A fully hidden part gets no folder and no question. A sliver of a far side only a few pixels wide is better left out of the mask than covered with unreadable noise.',
             'Pass a rect just around the folder\'s mask. Helper itself widens it on every side by a margin of skin, so the person can widen a mask that came out too tight and still find texture under it. Do not add a margin of your own.',
             'One rect holds at most 4096 x 4096 pixels. A part that does not fit becomes two folders split at a fold, with complementary masks. Near that limit Helper reduces the margin and says so.',
-            'Areolas: pass fields.areolas with body_part "chest" (the Chest folder then holds the areola groups and the cut-out), or compute recipe "areola_v1" and place it into the same Skin with skin_group_id.'
+            'For the Chest folder, pass areola_mask (the blue/yellow stencil) for the areolas. The Chest folder then holds the areola groups and the cut-out. The areola-only recipe "areola_v1" can also go into the same Skin with skin_group_id.'
         ],
         masks: [
             'First build one mask of all visible skin, with an outer edge as crisp as the photo\'s own edge (about 0.5-1.5 px), against the background, clothing, hair, nails and the no-texture zones.',
@@ -239,7 +239,7 @@ function buildGuide(minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
         workflow: [
             'Look at the picture and plan the folders: body_part, part_name, rect and px_per_mm for each.',
             'Build the skin mask and split it into the folder masks.',
-            'For each folder: ps_skin_texture_start with body_part, part_name, rect, px_per_mm and the shared light (Face: fields.face; Chest with areolas: fields.areolas; params.seed only as described under seed). Poll ps_skin_texture_status until ready, then ps_skin_texture_apply with mask_source. One computation runs per task at a time and only two ready results are kept, so apply each part before starting more.',
+            'For each folder: ps_skin_texture_start with body_part, part_name, rect, px_per_mm and the shared light (Face: fields.face; Chest with areolas: areola_mask; params.seed only as described under seed). Poll ps_skin_texture_status until ready, then ps_skin_texture_apply with mask_source. One computation runs per task at a time and only two ready results are kept, so apply each part before starting more.',
             'The first apply creates the common group ("Skin seed N") and returns its id in apply.structure.skinGroup.id. Pass it as skin_group_id to every later apply, so all parts land in the same Skin.',
             'Look at the result with ps_get_image, the seams above all, and tell the person in one line what was estimated (scales, borders).'
         ],

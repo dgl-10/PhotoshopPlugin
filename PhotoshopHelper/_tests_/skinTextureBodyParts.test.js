@@ -34,6 +34,8 @@ const PATIENT = { responseBudgetMs: 120_000 };
 const BODY_PART_WORDS = ['face', 'neck', 'chest', 'abdomen', 'back', 'buttocks', 'arm', 'hand_dorsal', 'leg', 'foot_dorsal', 'scalp'];
 const FACE = Object.freeze({ eyes: [[25, 30], [55, 30]], noseTip: [40, 45], mouth: [[30, 58], [50, 58]], chin: [40, 70] });
 const BASE = Object.freeze({ rect: { x: 10, y: 10, width: 64, height: 64 }, px_per_mm: 3 });
+// task35: every areola job names its blue/yellow stencil layer.
+const STENCIL = Object.freeze({ layer_id: 9 });
 
 // ---- 1. Request checks --------------------------------------------------------------------------
 
@@ -96,18 +98,23 @@ test('request: places that get no texture are refused with NO_TEXTURE_ZONE', () 
         refused({ body_part: word }, 'NO_TEXTURE_ZONE');
     }
     // The refusal explains itself.
-    assert.throws(() => adapter.checkRequestShape({ ...BASE, body_part: 'areola' }), error => /fields\.areolas/.test(error.message));
+    assert.throws(() => adapter.checkRequestShape({ ...BASE, body_part: 'areola' }), error => /areola_mask/.test(error.message));
 });
 
 test('request: body_part with recipe areola_v1 is refused', () => {
-    refused({ body_part: 'chest', recipe: 'areola_v1', fields: { areolas: support.twoAreolas() } }, 'INVALID_BODY_PART');
+    refused({ body_part: 'chest', recipe: 'areola_v1', areola_mask: STENCIL, fields: { areolas: support.twoAreolas() } }, 'INVALID_BODY_PART');
+    refused({ body_part: 'chest', recipe: 'areola_v1', areola_mask: STENCIL }, 'INVALID_BODY_PART');
 });
 
-test('request: fields.face belongs to the face only, fields.areolas to the chest only', () => {
+test('request: fields.face belongs to the face only, the areola stencil and its hints to the chest only', () => {
     refused({ body_part: 'neck', fields: { face: FACE } }, 'INVALID_FIELDS');
     assert.equal(adapter.checkRequestShape({ ...BASE, body_part: 'face', fields: { face: FACE } }).bodyPart.code, 'face');
-    refused({ body_part: 'arm', fields: { areolas: support.twoAreolas() } }, 'INVALID_FIELDS');
-    assert.equal(adapter.checkRequestShape({ ...BASE, body_part: 'chest', fields: { areolas: support.twoAreolas() } }).bodyPart.code, 'chest');
+    refused({ body_part: 'arm', areola_mask: STENCIL, fields: { areolas: support.twoAreolas() } }, 'INVALID_FIELDS');
+    refused({ body_part: 'arm', areola_mask: STENCIL }, 'INVALID_FIELDS');
+    assert.equal(adapter.checkRequestShape({ ...BASE, body_part: 'chest', areola_mask: STENCIL, fields: { areolas: support.twoAreolas() } }).bodyPart.code, 'chest');
+    assert.equal(adapter.checkRequestShape({ ...BASE, body_part: 'chest', areola_mask: STENCIL }).bodyPart.code, 'chest');
+    // Hints alone, without the stencil, are refused before the body part is considered.
+    refused({ body_part: 'chest', fields: { areolas: support.twoAreolas() } }, 'AREOLA_STENCIL_REQUIRED');
 });
 
 test('request: part_name is checked and trimmed, the default folder name comes from the body part', () => {
@@ -519,16 +526,20 @@ test('areola_v1 job with skin_group_id: the "Areolas" folder goes into the commo
     const { fake } = harness;
     const { taskId, skinId } = await firstPart(harness);
     const region = { x: 235, y: 195, width: 330, height: 120 };
+    const stencil = await support.addStencil(fake, { shapes: support.twoAreolaShapes() });
 
     const start = await harness.call('ps_skin_texture_start', {
-        task_id: taskId, request_id: 'areolas', recipe: 'areola_v1', rect: region, px_per_mm: 4, fields: { areolas: support.twoAreolas() }
+        task_id: taskId, request_id: 'areolas', recipe: 'areola_v1', rect: region, px_per_mm: 4, fields: { areolas: support.twoAreolas() },
+        areola_mask: { layer_id: stencil.id }
     });
     assert.equal(start.isError, false, start.text);
     const ready = await harness.waitForPhase(taskId, start.json.job_id, 'ready');
     assert.equal(ready.body_part, undefined);
     assert.match(ready.next_step, /skin_group_id/);
 
+    // The stencil is not part of the old scene: it moves into the new Areolas folder.
     const known = idsOf(fake.doc.layers);
+    known.delete(stencil.id);
     const before = snapshotKnown(fake.doc.layers, known);
     const applied = await applyJob(harness, taskId, start.json.job_id, {
         selection: { x: 235, y: 195, width: 330, height: 120 }, skinGroupId: skinId
@@ -543,7 +554,11 @@ test('areola_v1 job with skin_group_id: the "Areolas" folder goes into the commo
     assert.equal(skin.layers.length, 2);
     assert.equal(skin.layers[0].id, structure.mainGroup.id, 'the Areolas folder is the top child of Skin');
     assert.equal(skin.layers[0].name, `Areolas [${start.json.job_id}] seed 1`);
-    assert.deepEqual(namesOf(skin.layers[0]), support.AREOLA_VARIANTS.map(variant => variant.group));
+    // The stencil lies hidden as the first child of the Areolas folder, inside the common Skin.
+    assert.equal(skin.layers[0].layers[0], stencil);
+    assert.equal(stencil.visible, false);
+    assert.equal(structure.stencil.inGroup, structure.mainGroup.id);
+    assert.deepEqual(namesOf(skin.layers[0]).slice(1), support.AREOLA_VARIANTS.map(variant => variant.group));
     assert.ok(skin.layers[0].mask, 'the Areolas folder has its own mask');
     assert.equal(skin.mask, null);
     assert.equal(fake.doc.layers.filter(layer => layer.name === 'Skin seed 1').length, 1);

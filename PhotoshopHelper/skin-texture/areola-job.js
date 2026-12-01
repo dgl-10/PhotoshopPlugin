@@ -11,12 +11,24 @@ const { FORMULA_DEFINITIONS, RECIPE_COMPONENTS } = require('./formula-definition
 const { AREOLA_DEFINITIONS, CUTOUT_OUTPUT, groupNameOf } = require('./areola-definitions');
 const { CUTOUT_VERSION } = require('./areola-engine');
 const { ALLOW_AGENT_FORMULA_COMPARISON } = require('./recipe-tool-contract');
+const areolaReplace = require('./areola-replace');
 
 const SKIN_LAYOUT = Object.freeze({ components: RECIPE_COMPONENTS, cutout: false, skin: true, areolas: false });
 
 /** Layout of the job; a request built without one has the plain skin layout of task15. */
 function layoutOf(job) {
     return job.request.layout || SKIN_LAYOUT;
+}
+
+/**
+ * Job-specific visibility comes from the same descriptors used by the Photoshop write. After a
+ * write that replaced a group (task35), the groups carry the person's visibility: use the answer.
+ */
+function showsVariant(layout, definition, job = null) {
+    const written = job?.apply?.structure?.subgroups?.find(group => group.formulaId === definition.id);
+    if (written && typeof written.visible === 'boolean') return written.visible;
+    const component = layout.components?.find(item => item.formulaId === definition.id);
+    return component?.visible ?? definition.visible;
 }
 
 /**
@@ -96,7 +108,10 @@ function writeIsConsistent(job, structure, layers) {
     const layout = layoutOf(job);
     const rectOf = component => (component.kind === 'areola' ? job.areola.region.rect : job.request.rect);
     const groups = new Set(layout.components.map(c => c.formulaId));
-    if (!structure || !structure.mainGroup || !structure.mainGroup.hasUserMask) return false;
+    const expectsMask = layout.skin || Boolean(job.apply?.maskSource);
+    // task35: an Areolas folder that replaces another one takes that folder's mask only if it had one.
+    const optionalMask = !layout.skin && Boolean(job.apply?.maskSource?.fromReplaced);
+    if (!structure || (!optionalMask && structure.mainGroup?.hasUserMask !== expectsMask)) return false;
     if (!Array.isArray(structure.subgroups) || structure.subgroups.length !== groups.size) return false;
     if (layers.length !== layout.components.length) return false;
     const fits = layers.every(layer => {
@@ -123,26 +138,44 @@ function appliedText(job, allowAgentComparison = ALLOW_AGENT_FORMULA_COMPARISON)
     const parts = [];
     if (layout.areolas) {
         const ordered = Object.values(AREOLA_DEFINITIONS);
-        const visibleGroup = groupNameOf(ordered.find(d => d.visible));
-        const names = ordered.map(d => `"${groupNameOf(d)}" (${d.visible ? 'visible' : 'hidden'})`);
+        const shown = ordered.find(d => showsVariant(layout, d, job)) || ordered.find(d => showsVariant(layout, d));
+        const visibleGroup = groupNameOf(shown);
+        const names = ordered.map(d => `"${groupNameOf(d)}" (${showsVariant(layout, d, job) ? 'visible' : 'hidden'})`);
+        const replaced = Boolean(job.apply?.structure?.replaced?.found);
         const areolaAction = allowAgentComparison
             ? 'Compare them by showing exactly one areola group.'
-            : `Leave "${visibleGroup}" visible and the other areola group hidden; do not toggle or compare areola variants yourself — let the person compare them.`;
+            : replaced ? 'Their visibility is what the person had chosen; leave it as it is.'
+                : `Leave "${visibleGroup}" visible and the other areola group hidden; do not toggle or compare areola variants yourself — let the person compare them.`;
         parts.push(`${layout.skin ? 'Skin' : 'Areolas'} contains the areola groups ${names.join(', ')}, each with the variant's own Nipple, Tubercles and Skin layers at the variant's opacity. ${areolaAction}`);
     }
-    if (layout.skin) {
+    if (layout.skin && job.apply?.structure?.replaced?.found) {
+        // task35: after a redo the formula groups carry the person's visibility and opacity.
+        const groups = (job.apply.structure.subgroups || []).filter(group => FORMULA_DEFINITIONS[group.formulaId]);
+        const skinAction = allowAgentComparison ? 'Compare by showing exactly one formula group.' : 'Leave them as they are.';
+        parts.push(`Skin contains ${groups.map(group => `"${group.name}" (${group.visible ? 'visible' : 'hidden'})`).join(', ')}, as the person had them. ${skinAction}`);
+    } else if (layout.skin) {
         const skinAction = allowAgentComparison
             ? 'Compare by showing exactly one formula group.'
             : 'Leave Formula 1 visible and Formula 2 hidden; do not toggle or compare formula variants yourself — let the person compare them.';
         parts.push(`Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows). All four layers use Linear Light at 50% opacity. ${skinAction}`);
     }
-    if (layout.cutout) {
-        parts.push('Each formula group has a soft mask that removes the general skin texture under the areolas across the band the areola variants reported; outside that band the mask is white.');
+    if (layout.cutout) parts.push('The general skin cut-out follows the areola stencil weights.');
+    const stencil = job.apply?.structure?.stencil;
+    if (stencil) {
+        parts.push(stencil.inGroup ? `The stencil layer ${stencil.previousName ? `"${stencil.previousName}", renamed "${stencil.name}",` : `"${stencil.name}"`} now lies hidden inside the new group; showing it shows where the areola texture lies.`
+            : `The stencil layer "${stencil.name}" could not be moved and is ${stencil.visible ? 'still visible' : 'hidden'} where it was.`);
     }
     const tailAction = allowAgentComparison
         ? 'Adjust strength with layer opacity using the returned IDs.'
         : 'Do not switch variants or tune opacity yourself unless the person explicitly asked.';
-    parts.push(`One common mask from mask_source is on the outer group. One Undo removes the complete History step. Repeated apply never writes again. ${tailAction}`);
+    if (job.apply?.maskSource?.fromReplaced) {
+        if (job.apply?.structure?.mainGroup?.hasUserMask) parts.push('The outer group has the mask of the group it replaced.');
+    } else if (layout.skin || job.apply?.maskSource) {
+        parts.push('One common mask from mask_source is on the outer group.');
+    }
+    const replacedText = areolaReplace.appliedText(job);
+    if (replacedText) parts.push(replacedText);
+    parts.push(`One Undo removes the complete History step. Repeated apply never writes again. ${tailAction}`);
     return parts.join(' ');
 }
 
@@ -155,14 +188,18 @@ function describeAreolas(job) {
     if (!layout.areolas) return null;
     const out = {
         strength: job.request.areolaStrength,
-        records: job.request.fields.areolas,
+        records: job.areola?.records ?? null,
+        // task35: per record, whether the oval, the nipple and the pose came from the agent or the stencil.
+        from: job.areola?.from ?? null,
         variants: Object.values(AREOLA_DEFINITIONS).map(d => {
             const core = job.computedCores && job.computedCores[d.id];
             const stats = job.stats && job.stats[d.id];
             const entries = stats && stats.diagnostics && Array.isArray(stats.diagnostics.areolas) ? stats.diagnostics.areolas : null;
             return {
-                id: d.id, label: d.label, group: groupNameOf(d), visible: d.visible,
+                id: d.id, label: d.label, group: groupNameOf(d), visible: showsVariant(layout, d, job),
                 variant: d.variant, variant_version: d.variantVersion, sha256: d.sha256,
+                areola_input: d.areolaInput || 1,
+                areola_mask: stats?.areolaMask ?? null,
                 computed_sha256: core ? core.sha256 : null,
                 layers: d.layers.map(l => l.layerName),
                 transition: entries ? entries.map(e => e && e.transition) : null,
@@ -174,6 +211,13 @@ function describeAreolas(job) {
         general_skin_cut_out: layout.cutout
     };
     if (job.areola) out.region = job.areola.region.rect;
+    if (job.request.areolaMask) {
+        out.stencil = { layer_id: job.request.areolaMask.layer_id };
+        if (job.areola?.ignoredPaintPx) {
+            out.stencil.stray_paint_px_left_out = job.areola.ignoredPaintPx;
+            out.stencil.stray_paint_boxes = job.areola.ignoredPaintBoxes;
+        }
+    }
     return out;
 }
 

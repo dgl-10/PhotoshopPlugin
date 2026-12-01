@@ -2,8 +2,8 @@
 
 /**
  * Shared plumbing for the areola tests (task20): independent expectations (the pinned binary
- * file names and hashes are transcribed here, not imported), synthetic selections and pictures,
- * and small scene helpers. Not a test file itself.
+ * file names and hashes are transcribed here, not imported), synthetic stencil paint, and small
+ * scene helpers. Not a test file itself.
  */
 
 const crypto = require('node:crypto');
@@ -17,10 +17,10 @@ const SKIN_TEXTURE_DIR = path.join(__dirname, '../skin-texture');
  * 2026: "Areola Formula 1/2" in the order of the face formulas (Fable, Gemini); GPT-6 was removed in task28.
  */
 const AREOLA_VARIANTS = Object.freeze([
-    { id: 'areola_fable', label: 'Fable', group: 'Areola Formula 1', visible: true, variant: 'fable_areola_v1',
+    { id: 'areola_fable', label: 'Fable', group: 'Areola Formula 1', visible: false, variant: 'fable_areola_v1', version: '1.0.0',
         fileName: 'fable_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
         outputs: ['areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin'] },
-    { id: 'areola_gemini', label: 'Gemini', group: 'Areola Formula 2', visible: false, variant: 'gemini4_areola_v1',
+    { id: 'areola_gemini', label: 'Gemini', group: 'Areola Formula 2', visible: true, variant: 'gemini4_areola_v2', version: '2.0.0',
         fileName: 'gemini4_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
         outputs: ['areola_gemini_nipple', 'areola_gemini_tubercles', 'areola_gemini_skin'] }
 ]);
@@ -50,25 +50,6 @@ function twoAreolas() {
         { areola: { center: [300, 250], radii: [40, 30], angleDeg: 20 }, nipple: [302, 251], nippleRadiusPx: 8 },
         { areola: { center: [500, 260], radii: [38, 30], angleDeg: -10 } }
     ];
-}
-
-/** Pixel box of the outline scaled by 1.5 plus 2 pixels, from the contract text (not the product code). */
-function expectedBox(record) {
-    const { center, radii, angleDeg } = record.areola;
-    const t = angleDeg * Math.PI / 180;
-    const a = radii[0] * 1.5, b = radii[1] * 1.5;
-    const hx = Math.hypot(a * Math.cos(t), b * Math.sin(t));
-    const hy = Math.hypot(a * Math.sin(t), b * Math.cos(t));
-    return { x0: Math.floor(center[0] - hx) - 2, y0: Math.floor(center[1] - hy) - 2,
-        x1: Math.ceil(center[0] + hx) + 2, y1: Math.ceil(center[1] + hy) + 2 };
-}
-
-/** The union of the boxes of the given records, clipped to a document, as { x, y, width, height }. */
-function expectedRegion(records, document) {
-    const boxes = records.map(expectedBox);
-    const x0 = Math.max(0, Math.min(...boxes.map(b => b.x0))), y0 = Math.max(0, Math.min(...boxes.map(b => b.y0)));
-    const x1 = Math.min(document.width, Math.max(...boxes.map(b => b.x1))), y1 = Math.min(document.height, Math.max(...boxes.map(b => b.y1)));
-    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 /**
@@ -124,93 +105,101 @@ function flattenLayers(layers) {
 
 // ---- Synthetic selections and pictures ------------------------------------------------------
 
+// ---- The blue/yellow stencil layer (task35) ---------------------------------------------------
+
+const BLUE = Object.freeze([0, 102, 255]);
+const YELLOW = Object.freeze([255, 230, 0]);
+
 /**
- * A selection mask (255 selected) with filled ellipses, optionally with a round hole in each.
+ * Chunky straight-alpha RGBA pixels of coloured ellipses composed in order (a later shape lies
+ * over an earlier one, like a brush stroke). Built here, independently of the product's own
+ * rasterizer, so reader tests do not depend on it.
  *
- * @param {number} width - Document width.
- * @param {number} height - Document height.
- * @param {{center: number[], radii: number[], angleDeg: number, hole?: {center: number[], radius: number}}[]} shapes
- * @returns {Uint8Array}
+ * @param {{ color: number[], center: number[], radii: number[], angleDeg?: number, fade?: number }[]} shapes -
+ *   fade: width in pixels of a linear alpha ramp inwards from the edge; 0 or absent is a hard edge.
+ * @param {{ width: number, height: number }} [clip] - Keep only pixels inside this canvas.
+ * @returns {{ left: number, top: number, width: number, height: number, data: Uint8Array }}
  */
-function ellipseMask(width, height, shapes) {
-    const mask = new Uint8Array(width * height);
+function paintShapes(shapes, clip = null) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const shape of shapes) {
-        const t = shape.angleDeg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-        const [cx, cy] = shape.center, [rx, ry] = shape.radii;
-        const reach = Math.ceil(Math.max(rx, ry)) + 2;
-        for (let y = Math.max(0, Math.floor(cy) - reach); y < Math.min(height, Math.ceil(cy) + reach); y++) {
-            for (let x = Math.max(0, Math.floor(cx) - reach); x < Math.min(width, Math.ceil(cx) + reach); x++) {
-                const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
-                const u = (dx * c + dy * s) / rx, v = (-dx * s + dy * c) / ry;
-                if (u * u + v * v > 1) continue;
-                if (shape.hole && Math.hypot(x + 0.5 - shape.hole.center[0], y + 0.5 - shape.hole.center[1]) <= shape.hole.radius) continue;
-                mask[y * width + x] = 255;
+        const t = (shape.angleDeg || 0) * Math.PI / 180;
+        const hx = Math.hypot(shape.radii[0] * Math.cos(t), shape.radii[1] * Math.sin(t));
+        const hy = Math.hypot(shape.radii[0] * Math.sin(t), shape.radii[1] * Math.cos(t));
+        x0 = Math.min(x0, shape.center[0] - hx); y0 = Math.min(y0, shape.center[1] - hy);
+        x1 = Math.max(x1, shape.center[0] + hx); y1 = Math.max(y1, shape.center[1] + hy);
+    }
+    const left = Math.max(clip ? 0 : -Infinity, Math.floor(x0)), top = Math.max(clip ? 0 : -Infinity, Math.floor(y0));
+    const right = Math.min(clip ? clip.width : Infinity, Math.ceil(x1)), bottom = Math.min(clip ? clip.height : Infinity, Math.ceil(y1));
+    const width = right - left, height = bottom - top;
+    const data = new Uint8Array(width * height * 4);
+    for (const shape of shapes) {
+        const t = (shape.angleDeg || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+        const small = Math.min(shape.radii[0], shape.radii[1]);
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const dx = left + x + 0.5 - shape.center[0], dy = top + y + 0.5 - shape.center[1];
+                const q = Math.hypot((dx * c + dy * s) / shape.radii[0], (-dx * s + dy * c) / shape.radii[1]);
+                if (q >= 1) continue;
+                const a = shape.fade ? Math.min(1, (1 - q) * small / shape.fade) : 1;
+                if (a <= 0) continue;
+                const at = (y * width + x) * 4;
+                const under = data[at + 3] / 255;
+                const outA = a + under * (1 - a);
+                for (let k = 0; k < 3; k++) data[at + k] = Math.round((shape.color[k] * a + data[at + k] * under * (1 - a)) / outA);
+                data[at + 3] = Math.round(outA * 255);
             }
         }
     }
-    return mask;
+    return { left, top, width, height, data };
 }
 
-/** CIE Lab (D65) to sRGB 8-bit, the inverse of what the areola search measures on. */
-function labToRgb(L, a, b) {
-    const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
-    const inv = t => (t * t * t > 0.008856 ? t * t * t : (t - 16 / 116) / 7.787);
-    const X = inv(fx) * 0.95047, Y = inv(fy), Z = inv(fz) * 1.08883;
-    const lin = [3.2406 * X - 1.5372 * Y - 0.4986 * Z, -0.9689 * X + 1.8758 * Y + 0.0415 * Z, 0.0557 * X - 0.2040 * Y + 1.0570 * Z];
-    return lin.map(v => {
-        const c = Math.min(1, Math.max(0, v));
-        return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
-    });
+/** Document pixel bounds of everything with alpha in an RGBA window, as { x, y, width, height } or null. */
+function alphaBounds(window, minAlpha = 1) {
+    let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+    for (let y = 0; y < window.height; y++) {
+        for (let x = 0; x < window.width; x++) {
+            if (window.data[(y * window.width + x) * 4 + 3] < minAlpha) continue;
+            x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+        }
+    }
+    return x1 < 0 ? null : { x: window.left + x0, y: window.top + y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-const smooth = t => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+/** The paint of the two areolas of twoAreolas(): soft blue ovals, a yellow nipple on the first one. */
+function twoAreolaShapes() {
+    return [
+        { color: BLUE, center: [300, 250], radii: [40, 30], angleDeg: 20, fade: 6 },
+        { color: YELLOW, center: [302, 251], radii: [8, 8] },
+        { color: BLUE, center: [500, 260], radii: [38, 30], angleDeg: -10, fade: 6 }
+    ];
+}
 
 /**
- * A clean synthetic picture of skin with one areola and a shaded bump nipple, chunky 8-bit RGB.
- * Skin Lab about (72, 12, 18), areola about (50, 20, 20) with a soft edge; the nipple is a
- * hemispherical bump, darker and redder, brighter on the side that faces the light.
+ * Add a transparent pixel layer to a fake document the way a person would have it in the panel:
+ * at the top of the root, or inside the given group, with any name; optionally with paint.
  *
- * @param {object} spec
- * @param {number} spec.width
- * @param {number} spec.height
- * @param {number[]} spec.center - Areola centre, document pixels.
- * @param {number[]} spec.radii - Half-axes.
- * @param {number} spec.angleDeg
- * @param {number[]} spec.nipple - Nipple centre.
- * @param {number} spec.nippleRadius
- * @param {number} spec.lightAzimuthDeg - Direction towards the lamp, from the x axis towards y.
- * @returns {{ width: number, height: number, data: Uint8Array }}
+ * @param {object} fake - Fake Photoshop of a harness.
+ * @param {object} [options]
+ * @param {string} [options.name] - Layer name.
+ * @param {object} [options.parent] - A fake group to put the layer into (first child); default the root top.
+ * @param {object[]} [options.shapes] - paintShapes() input; none leaves the layer empty.
+ * @param {object} [options.pixels] - A ready pixel window instead of shapes.
+ * @param {boolean} [options.clip] - Clip the shapes to the canvas.
+ * @returns {Promise<object>} The fake layer.
  */
-function areolaPicture(spec) {
-    const { width, height, center, radii, angleDeg, nipple, nippleRadius, lightAzimuthDeg } = spec;
-    const data = new Uint8Array(width * height * 3);
-    const t = angleDeg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-    const lx = Math.cos(lightAzimuthDeg * Math.PI / 180), ly = Math.sin(lightAzimuthDeg * Math.PI / 180);
-    const edge = 0.04;
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const dx = x + 0.5 - center[0], dy = y + 0.5 - center[1];
-            const rho = Math.hypot((dx * c + dy * s) / radii[0], (-dx * s + dy * c) / radii[1]);
-            const f = 1 - smooth((rho - (1 - edge)) / (2 * edge));
-            let L = 72 + (50 - 72) * f, A = 12 + (20 - 12) * f, B = 18 + (20 - 18) * f;
-            const nx = x + 0.5 - nipple[0], ny = y + 0.5 - nipple[1];
-            const nr = Math.hypot(nx, ny) / nippleRadius;
-            if (nr < 1) {
-                const rise = Math.sqrt(1 - nr * nr);
-                const facing = (nx * lx + ny * ly) / nippleRadius;
-                L = 44 + 10 * rise + 9 * facing;
-                A = 22;
-                B = 21;
-            }
-            const [r, g, b] = labToRgb(L, A, B);
-            data[(y * width + x) * 3] = r; data[(y * width + x) * 3 + 1] = g; data[(y * width + x) * 3 + 2] = b;
-        }
-    }
-    return { width, height, data };
+async function addStencil(fake, { name = 'Areola stencil [blue / yellow]', parent = null, shapes = null, pixels = null, clip = false } = {}) {
+    const { doc, constants } = fake;
+    const layer = await doc.createPixelLayer({ name });
+    if (parent) await layer.move(parent, constants.ElementPlacement.PLACEINSIDE);
+    else if (doc.layers[0] !== layer) await layer.move(doc.layers[0], constants.ElementPlacement.PLACEBEFORE);
+    if (pixels) layer.pixels = pixels;
+    else if (shapes) layer.pixels = paintShapes(shapes, clip ? { width: doc.width, height: doc.height } : null);
+    return layer;
 }
 
 module.exports = {
     SKIN_TEXTURE_DIR, AREOLA_VARIANTS, missingAreolaBinaryReason, missingAllBinariesReason, sha256OfFile,
-    twoAreolas, expectedBox, expectedRegion, captureExchangeFiles, to16, from16, fromRelief16, snapshotLayerTree,
-    flattenLayers, ellipseMask, labToRgb, areolaPicture
+    twoAreolas, captureExchangeFiles, to16, from16, fromRelief16, snapshotLayerTree, flattenLayers,
+    BLUE, YELLOW, paintShapes, alphaBounds, twoAreolaShapes, addStencil
 };

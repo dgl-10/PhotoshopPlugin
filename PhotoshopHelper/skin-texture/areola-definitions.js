@@ -38,20 +38,21 @@ const STANDARD_LAYERS = Object.freeze([
 ]);
 
 // Order is the Photoshop panel order, top to bottom, and the order of computation.
+// Author's decision of 1 December 2026 (task35): Gemini starts visible in every areola job and
+// keeps its name "Areola Formula 2"; Fable stays "Areola Formula 1", hidden for comparison.
 const AREOLA_DEFINITIONS = Object.freeze({
     areola_fable: Object.freeze({
-        id: 'areola_fable', version: AREOLA_GENERATION, name: 'Areola Formula 1', label: 'Fable', visible: true,
+        id: 'areola_fable', version: AREOLA_GENERATION, name: 'Areola Formula 1', label: 'Fable', visible: false,
         variant: 'fable_areola_v1', variantVersion: '1.0.0', fileName: 'fable_areola.wasm',
         sha256: 'ab076519d68e83631322db439fefce090701aa95785bf784e8625fb9d372a864',
         layers: STANDARD_LAYERS
     }),
     areola_gemini: Object.freeze({
-        id: 'areola_gemini', version: AREOLA_GENERATION, name: 'Areola Formula 2', label: 'Gemini', visible: false,
-        variant: 'gemini4_areola_v1', variantVersion: '1.0.0', fileName: 'gemini4_areola.wasm',
-        // The author's tubercle fix of 20 November 2026 (SkinBench working tree, not committed yet;
-        // rebuilt from that source with the same SHA-256), chosen by the author on 21 November in
-        // place of the task19.01 build 6b51977f.... The manifest still says 1.0.0.
-        sha256: 'ff544bfe40dc2899a2fbfbc177ed668cc5088c0cacd28f09bd3600f74cfb7085',
+        id: 'areola_gemini', version: AREOLA_GENERATION, name: 'Areola Formula 2', label: 'Gemini', visible: true,
+        // Mirrors the SkinBench manifest. A successor uses the same host path by updating its
+        // pin and declaring areolaInput: 2 in this definition.
+        variant: 'gemini4_areola_v2', variantVersion: '2.0.0', fileName: 'gemini4_areola.wasm', areolaInput: 2,
+        sha256: '8ca0fd9f6459e30b7bb43f7dd9391f397fa7a925a18728f1ed9d306101cda46a',
         layers: STANDARD_LAYERS
     })
 });

@@ -8,9 +8,9 @@
  * not the patch. Its outline is an ellipse with centre, two half-axes and the turn of the first
  * half-axis from the x axis towards y (y points down). A variant promises that outside its
  * transition band (outline scaled by outerScale) every byte of every layer is exactly 128 and that
- * a part of a document equals the same place of the whole. Helper relies on both promises: it
- * computes the variants only on a sub-rectangle around the areolas and verifies afterwards that
- * the variant kept its promise there, instead of trusting it.
+ * a part of a document equals the same place of the whole. Helper computes the variants only on
+ * the rectangle of the painted stencil (task35) and verifies afterwards that each variant kept its
+ * promise there, instead of trusting it.
  *
  * Coordinates: pixel (x, y) covers [x, x + 1) x [y, y + 1); its centre is (x + 0.5, y + 0.5).
  */
@@ -19,14 +19,11 @@
 const MAX_AREOLAS = 2;
 
 /**
- * The computed region reaches this many outline scales from each centre. Every current variant
- * reports outerScale near 1.04-1.07; a reported outerScale above this value is refused after the
- * computation, never silently cut (see checkTransition).
+ * Largest outer band scale accepted from a variant. Every current variant reports outerScale near
+ * 1.04-1.07; a reported outerScale above this value is refused after the computation (see
+ * checkTransitions).
  */
 const AREOLA_BOX_SCALE = 1.5;
-
-/** Extra pixels around the box, so rounding never puts a non-neutral pixel on its frame. */
-const BOX_MARGIN_PX = 2;
 
 /** Default nipple radius as a share of the long half-axis (the Fable variant's own default). */
 const DEFAULT_NIPPLE_SHARE = 0.3;
@@ -41,6 +38,34 @@ class AreolaGeometryError extends Error {
 }
 
 const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(value);
+const V2_FIELDS = ['turn', 'nippleProtrusionPx', 'nippleAxisDeg'];
+
+/** Canonical section 11 fields. Omission, null and frontal defaults share a request key. */
+function normalizeProjection(item, label, fail) {
+    const turn = item.turn ?? [0, 0];
+    if (!Array.isArray(turn) || turn.length !== 2 || !turn.every(isFiniteNumber) || Math.hypot(...turn) > 0.99) {
+        fail(`${label}.turn must be [tx, ty] with a length from 0 to 0.99.`);
+    }
+    const protrusion = item.nippleProtrusionPx ?? 0;
+    if (!isFiniteNumber(protrusion) || protrusion < 0 || protrusion > 1e6) {
+        fail(`${label}.nippleProtrusionPx must be from 0 to 1000000.`);
+    }
+    const turned = turn.some(value => value !== 0);
+    const axis = item.nippleAxisDeg ?? (turned ? Math.atan2(turn[1], turn[0]) * 180 / Math.PI : 0);
+    if (!isFiniteNumber(axis) || Math.abs(axis) > 3600 || (!turned && protrusion && item.nippleAxisDeg == null)) {
+        fail(`${label}.nippleAxisDeg must be from -3600 to 3600 and is required for positive protrusion with zero turn.`);
+    }
+    const projection = {};
+    if (turned) projection.turn = [...turn];
+    if (protrusion) projection.nippleProtrusionPx = protrusion;
+    if (turned || protrusion || axis) projection.nippleAxisDeg = axis;
+    return projection;
+}
+
+/** Only sideways geometry expands the area that may contain relief beyond an ellipse. */
+function hasSideProjection(record) {
+    return Boolean(record.turn?.some(value => value !== 0) || record.nippleProtrusionPx);
+}
 
 /**
  * Canonicalize the areola records of a request without moving or clipping them.
@@ -48,7 +73,7 @@ const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(val
  * same geometry: each variant has its own default nipple radius, and leaving it out would let
  * the two comparisons draw different nipples.
  *
- * @param {*} raw - fields.areolas as the agent sent it.
+ * @param {*} raw - Complete areola records (areola-sides.js builds them for every painted side).
  * @returns {{ areolas: object[], defaulted: object[] }} Canonical contract records, and per
  *   record which members Helper filled in.
  * @throws {AreolaGeometryError} INVALID_FIELDS with the member that is wrong.
@@ -69,8 +94,9 @@ function normalizeAreolas(raw) {
     raw.forEach((item, index) => {
         const label = `fields.areolas[${index}]`;
         if (!isObject(item)) fail(`${label} must be an object.`);
-        const unknown = Object.keys(item).filter(key => !['areola', 'nipple', 'nippleRadiusPx'].includes(key));
+        const unknown = Object.keys(item).filter(key => !['areola', 'nipple', 'nippleRadiusPx', ...V2_FIELDS].includes(key));
         if (unknown.length) fail(`${label} has unknown fields: ${unknown.join(', ')}.`);
+        const filled = {};
         const outline = item.areola;
         if (!isObject(outline)) fail(`${label}.areola is required: { center, radii, angleDeg }.`);
         const unknownOutline = Object.keys(outline).filter(key => !['center', 'radii', 'angleDeg'].includes(key));
@@ -85,7 +111,6 @@ function normalizeAreolas(raw) {
             if (!isFiniteNumber(outline.angleDeg) || Math.abs(outline.angleDeg) > 3600) fail(`${label}.areola.angleDeg must be finite degrees.`);
             angleDeg = outline.angleDeg;
         }
-        const filled = {};
         let nipple = center.slice();
         if (item.nipple !== undefined) nipple = point(item.nipple, `${label}.nipple`);
         else filled.nipple = 'centre of the areola';
@@ -100,7 +125,8 @@ function normalizeAreolas(raw) {
             filled.nippleRadiusPx = `${DEFAULT_NIPPLE_SHARE} of the longer half-axis`;
         }
         // Fixed member order keeps request keys independent of the agent's JSON order.
-        areolas.push({ areola: { center, radii: [radii[0], radii[1]], angleDeg }, nipple, nippleRadiusPx });
+        areolas.push({ areola: { center, radii: [radii[0], radii[1]], angleDeg }, nipple, nippleRadiusPx,
+            ...normalizeProjection(item, label, fail) });
         defaulted.push(filled);
     });
     return { areolas, defaulted };
@@ -125,72 +151,6 @@ function outlineScaleAt(record, px, py) {
 }
 
 /**
- * Pixel box of the outline scaled by `scale`, before clipping: { x0, y0, x1, y1 }, x1 and y1
- * exclusive. Uses the exact half-extents of a turned ellipse.
- */
-function outlineBox(record, scale = AREOLA_BOX_SCALE) {
-    const { center, radii, angleDeg } = record.areola;
-    const t = angleDeg * Math.PI / 180;
-    const a = radii[0] * scale, b = radii[1] * scale;
-    const hx = Math.hypot(a * Math.cos(t), b * Math.sin(t));
-    const hy = Math.hypot(a * Math.sin(t), b * Math.cos(t));
-    return {
-        x0: Math.floor(center[0] - hx) - BOX_MARGIN_PX, y0: Math.floor(center[1] - hy) - BOX_MARGIN_PX,
-        x1: Math.ceil(center[0] + hx) + BOX_MARGIN_PX, y1: Math.ceil(center[1] + hy) + BOX_MARGIN_PX
-    };
-}
-
-const toRect = box => ({ x: box.x0, y: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 });
-
-/**
- * The single sub-rectangle both variants are computed on, and the rule that the areolas lie
- * inside the job's rect. The rect is the area the job may write, for the skin formulas and for the
- * areolas alike: an areola cut by the rect inside the document would end in a straight seam, so
- * it is refused with the rectangle that would contain it. The document edge cuts nothing that
- * exists, so an areola partly outside the document is accepted.
- *
- * @param {object[]} areolas - Canonical records.
- * @param {{width: number, height: number}} document - Document size.
- * @param {{x: number, y: number, width: number, height: number}} rect - The job rect.
- * @returns {{ rect: object, boxes: object[] }} The sub-rectangle (inside rect) and each
- *   areola's clipped box as a rect.
- * @throws {AreolaGeometryError} AREOLA_OUTSIDE_DOCUMENT or AREOLA_OUTSIDE_RECT.
- */
-function areolaRegion(areolas, document, rect) {
-    const boxes = areolas.map((record, index) => {
-        const box = outlineBox(record);
-        const clipped = { x0: Math.max(0, box.x0), y0: Math.max(0, box.y0),
-            x1: Math.min(document.width, box.x1), y1: Math.min(document.height, box.y1) };
-        if (clipped.x1 <= clipped.x0 || clipped.y1 <= clipped.y0) {
-            throw new AreolaGeometryError('AREOLA_OUTSIDE_DOCUMENT',
-                `fields.areolas[${index}] lies outside the ${document.width}x${document.height} document.`);
-        }
-        return clipped;
-    });
-    const r = { x0: rect.x, y0: rect.y, x1: rect.x + rect.width, y1: rect.y + rect.height };
-    const outside = boxes.map((box, index) => ({ box, index }))
-        .filter(({ box }) => box.x0 < r.x0 || box.y0 < r.y0 || box.x1 > r.x1 || box.y1 > r.y1);
-    if (outside.length) {
-        const need = boxes.reduce((acc, box) => ({ x0: Math.min(acc.x0, box.x0), y0: Math.min(acc.y0, box.y0),
-            x1: Math.max(acc.x1, box.x1), y1: Math.max(acc.y1, box.y1) }), r);
-        throw new AreolaGeometryError('AREOLA_OUTSIDE_RECT',
-            `${outside.map(({ index }) => `fields.areolas[${index}]`).join(' and ')} with its edge band reaches outside rect `
-            + `${JSON.stringify(rect)}, where it would end in a straight seam. Use a rect that contains it, for example `
-            + `${JSON.stringify(toRect(need))}, or the whole document.`);
-    }
-    const union = boxes.reduce((acc, box) => ({ x0: Math.min(acc.x0, box.x0), y0: Math.min(acc.y0, box.y0),
-        x1: Math.max(acc.x1, box.x1), y1: Math.max(acc.y1, box.y1) }));
-    return { rect: toRect(union), boxes: boxes.map(toRect) };
-}
-
-/** C1-continuous step from 0 at t <= 0 to 1 at t >= 1. */
-function smoothstep(t) {
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    return t * t * (3 - 2 * t);
-}
-
-/**
  * Check one variant's reported transition bands before anything is built from them.
  *
  * @param {*} transitions - Per areola, { innerScale, outerScale } as the variant reported them.
@@ -208,7 +168,7 @@ function checkTransitions(transitions, count, who) {
             throw new Error(`${who}: areola ${index} reported an invalid transition band ${JSON.stringify(item)}.`);
         }
         if (outer > AREOLA_BOX_SCALE - 0.05) {
-            throw new Error(`${who}: areola ${index} reports outerScale ${outer}, beyond the ${AREOLA_BOX_SCALE} outline scales Helper computes. Nothing was cut; this variant needs a wider region.`);
+            throw new Error(`${who}: areola ${index} reports outerScale ${outer}, above the ${AREOLA_BOX_SCALE} Helper accepts. Nothing was written.`);
         }
         return { innerScale: inner, outerScale: outer };
     });
@@ -237,47 +197,7 @@ function findNeutralViolation(gray, rect, areolas, transitions) {
     return null;
 }
 
-/**
- * Soft cut-out of the general skin texture under the areolas, as an 8-bit mask over `rect`:
- * 255 keeps the general texture, 0 removes it.
- *
- * Each variant fades its own relief in over the band it reports: whole inside innerScale, zero
- * outside outerScale. The general texture has to fade out over the same band, so the two cross
- * over instead of overlapping (double texture) or leaving a ring with no texture. The two
- * variants report slightly different bands and the person switches between them with the group
- * eyes, without a recomputation, so one mask has to serve both. It follows whichever variant
- * is strongest at each point: weight = max over variants and areolas of that variant's areola
- * weight 1 - smoothstep((rho - inner) / (outer - inner)), mask = 255 * (1 - weight). Inside every
- * band's inner edge the general texture is gone; beyond every band's outer edge the mask is 255,
- * so the picture there is exactly what it is without areolas.
- *
- * @param {object[]} areolas - Canonical records.
- * @param {{innerScale: number, outerScale: number}[][]} bandsByVariant - Per variant, per areola.
- * @param {{x: number, y: number, width: number, height: number}} rect - Region of the mask.
- * @returns {Uint8Array}
- */
-function buildCutout(areolas, bandsByVariant, rect) {
-    const out = new Uint8Array(rect.width * rect.height);
-    for (let y = 0; y < rect.height; y++) {
-        for (let x = 0; x < rect.width; x++) {
-            const px = rect.x + x + 0.5, py = rect.y + y + 0.5;
-            let weight = 0;
-            for (let k = 0; k < areolas.length && weight < 1; k++) {
-                const rho = outlineScaleAt(areolas[k], px, py);
-                for (const bands of bandsByVariant) {
-                    const { innerScale, outerScale } = bands[k];
-                    const w = 1 - smoothstep((rho - innerScale) / (outerScale - innerScale));
-                    if (w > weight) weight = w;
-                }
-            }
-            out[y * rect.width + x] = Math.round(255 * (1 - weight));
-        }
-    }
-    return out;
-}
-
 module.exports = {
-    MAX_AREOLAS, AREOLA_BOX_SCALE, BOX_MARGIN_PX, DEFAULT_NIPPLE_SHARE, AreolaGeometryError,
-    normalizeAreolas, outlineScaleAt, outlineBox, areolaRegion, smoothstep, checkTransitions,
-    findNeutralViolation, buildCutout
+    MAX_AREOLAS, AREOLA_BOX_SCALE, DEFAULT_NIPPLE_SHARE, AreolaGeometryError,
+    normalizeAreolas, hasSideProjection, outlineScaleAt, checkTransitions, findNeutralViolation
 };

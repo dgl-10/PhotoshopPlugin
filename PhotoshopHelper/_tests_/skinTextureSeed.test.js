@@ -266,9 +266,10 @@ test('SEED_MISMATCH: an areola_v1 job with another seed into a Skin with a seed 
     const skinId = firstApplied.json.apply.structure.skinGroup.id;
 
     const region = { x: 235, y: 195, width: 330, height: 120 };
+    const stencil = await support.addStencil(fake, { shapes: support.twoAreolaShapes() });
     const start = await harness.call('ps_skin_texture_start', {
         task_id: taskId, request_id: 'areolas', recipe: 'areola_v1', rect: region, px_per_mm: 4,
-        params: { seed: 9 }, fields: { areolas: support.twoAreolas() }
+        params: { seed: 9 }, fields: { areolas: support.twoAreolas() }, areola_mask: { layer_id: stencil.id }
     });
     assert.equal(start.isError, false, start.text);
     await harness.waitForPhase(taskId, start.json.job_id, 'ready');
@@ -280,10 +281,15 @@ test('SEED_MISMATCH: an areola_v1 job with another seed into a Skin with a seed 
     assert.equal(refused.json.apply.state, 'not_applied');
     assert.equal(refused.json.apply.retryable, true);
     assert.equal(refused.json.phase, 'ready');
+    // The refused write leaves the stencil where it was, visible, at the root.
     assert.deepEqual(snapshotKnown(fake.doc.layers, idsOf(fake.doc.layers)), before);
+    assert.equal(stencil.visible, true);
+    assert.equal(stencil.parent, null);
 
     const confirmed = await applyJob(harness, taskId, start.json.job_id, { skinGroupId: skinId, seedChangeConfirmed: true });
     assert.equal(confirmed.json.phase, 'applied', confirmed.text);
+    assert.equal(stencil.parent.id, confirmed.json.apply.structure.mainGroup.id, 'the stencil moved into the Areolas folder');
+    assert.equal(stencil.visible, false);
     assert.equal(confirmed.json.apply.structure.mainGroup.name, `Areolas [${start.json.job_id}] seed 9`);
 });
 

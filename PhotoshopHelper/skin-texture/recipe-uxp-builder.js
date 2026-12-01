@@ -10,6 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { CREATE_HIERARCHY, DESCRIBE_GROUPS } = require('./recipe-hierarchy-script');
 const { SCENE_GUARD } = require('./recipe-scene-guard-script');
+// task35: redo the areolas in place when the corrected stencil lies in an earlier group.
+const { REPLACE_RESOLVE, REPLACE_MASK, REPLACE_MASK_CHECKS, REPLACE_CARRY, REPLACE_FINISH } = require('./areola-replace');
 const { CUTOUT_MASKS } = require('./areola-uxp-script');
 const { FIND_SKIN_GROUP } = require('./body-part-uxp-script');
 
@@ -65,7 +67,7 @@ function skinDocumentFacts(d) {
  * @param {string} expect.marker - Marker for unique job tracking
  * @param {object} expect.document - Expected document state at start
  * @param {object} expect.rect - Texture target rectangle { x, y, width, height }
- * @param {object} expect.maskSource - { kind: 'selection' } | { kind: 'layer_mask', layer_id: number }
+ * @param {object|null} expect.maskSource - Selection or pixel mask for Skin, null for a standalone Areolas group.
  * @param {object[]} expect.components - Component definitions with file names
  * @param {string} expect.dataFolder - Plugin data folder
  * @param {number} expect.deadlineEpochMs - Script start deadline
@@ -134,6 +136,7 @@ try {
 
     // 3a. task31: the common Skin group named by skin_group_id, checked before anything exists.
 ${FIND_SKIN_GROUP}
+${REPLACE_RESOLVE}
 
     // 4. Data folder check
     const X = new Function('module', EXCHANGE_SOURCE + '\\nreturn SkinExchange;')(undefined);
@@ -195,13 +198,14 @@ ${FIND_SKIN_GROUP}
     t = clock();
     let maskImageData = null;
     let maskBounds = null;
-    const maskSrc = EXPECT.maskSource;
+    let maskSrc = EXPECT.maskSource;
+${REPLACE_MASK}
 
-    if (!maskSrc || typeof maskSrc !== 'object') {
+    if (maskSrc == null && EXPECT.recipe === 'areola_v1') {
+        // A standalone Areolas group can use the coverage already written into its layers.
+    } else if (!maskSrc || typeof maskSrc !== 'object') {
         return skinRefuse('INVALID_MASK_SOURCE', 'mask_source is required for recipe ' + EXPECT.recipe + '. Nothing was changed.');
-    }
-
-    if (maskSrc.kind === 'selection') {
+    } else if (maskSrc.kind === 'selection') {
         if (typeof doc.hasSelection === 'boolean' && !doc.hasSelection) {
             return skinRefuse('NO_SELECTION', 'The document has no active selection. Nothing was changed.');
         }
@@ -240,16 +244,17 @@ ${FIND_SKIN_GROUP}
             return skinRefuse('LAYER_READ_FAILED', 'Could not read layer descriptor for layer ' + maskSrc.layer_id + ': ' + String((err && err.message) || err) + '. Nothing was changed.');
         }
 
-        if (!layerDesc || layerDesc.hasUserMask !== true) {
+${REPLACE_MASK_CHECKS}
+        if (!maskSrc.fromReplaced && (!layerDesc || layerDesc.hasUserMask !== true)) {
             return skinRefuse('NO_LAYER_MASK', 'Layer ' + maskSrc.layer_id + ' has no pixel layer mask. Nothing was changed.');
         }
-        if (layerDesc.userMaskEnabled === false) {
+        if (!maskSrc.fromReplaced && layerDesc.userMaskEnabled === false) {
             return skinRefuse('UNSUPPORTED_MASK_PROPERTIES', 'Layer mask on layer ' + maskSrc.layer_id + ' is disabled. Enable the mask before applying. Nothing was changed.');
         }
-        if (sourceLayer.layerMaskDensity !== undefined && sourceLayer.layerMaskDensity !== 100) {
+        if (!maskSrc.fromReplaced && sourceLayer.layerMaskDensity !== undefined && sourceLayer.layerMaskDensity !== 100) {
             return skinRefuse('UNSUPPORTED_MASK_PROPERTIES', 'Layer mask on layer ' + maskSrc.layer_id + ' has density ' + sourceLayer.layerMaskDensity + '% (expected 100%). Reset mask density before applying. Nothing was changed.');
         }
-        if (sourceLayer.layerMaskFeather !== undefined && sourceLayer.layerMaskFeather !== 0) {
+        if (!maskSrc.fromReplaced && sourceLayer.layerMaskFeather !== undefined && sourceLayer.layerMaskFeather !== 0) {
             return skinRefuse('UNSUPPORTED_MASK_PROPERTIES', 'Layer mask on layer ' + maskSrc.layer_id + ' has feather ' + sourceLayer.layerMaskFeather + 'px (expected 0px). Reset mask feather before applying. Nothing was changed.');
         }
         let maskObj = null;
@@ -272,15 +277,17 @@ ${FIND_SKIN_GROUP}
 
     // Snapshot expected mask pixel data for post-write bit-level verification
     let expectedMaskBytes = null;
-    try {
-        if (typeof maskImageData.getData === 'function') {
-            expectedMaskBytes = await maskImageData.getData();
-        } else if (maskImageData.data) {
-            expectedMaskBytes = maskImageData.data;
+    if (maskImageData) {
+        try {
+            if (typeof maskImageData.getData === 'function') {
+                expectedMaskBytes = await maskImageData.getData();
+            } else if (maskImageData.data) {
+                expectedMaskBytes = maskImageData.data;
+            }
+        } catch (e) {}
+        if (!expectedMaskBytes) {
+            return skinRefuse(maskSrc.kind === 'selection' ? 'SELECTION_READ_FAILED' : 'LAYER_MASK_READ_FAILED', 'Could not read the mask source pixels for verification. Nothing was changed.');
         }
-    } catch (e) {}
-    if (!expectedMaskBytes) {
-        return skinRefuse(maskSrc.kind === 'selection' ? 'SELECTION_READ_FAILED' : 'LAYER_MASK_READ_FAILED', 'Could not read the mask source pixels for verification. Nothing was changed.');
     }
 
     // 7. Write both formula groups inside Skin; only Formula 1 starts visible.
@@ -392,110 +399,113 @@ ${CREATE_HIERARCHY}
         faceMapLayer = { id: layer.id, name: layer.name, visible: Boolean(layer.visible) };
     }
 
-    // 8. Put single common mask onto Skin group
-    // Initialize with hideAll mask so all pixels outside maskBounds are guaranteed hidden (black).
-    let maskInit = null;
-    try {
-        maskInit = await action.batchPlay([
-            { _obj: 'select', _target: [{ _ref: 'layer', _id: skinGroup.id }], makeVisible: false },
-            {
-                _obj: 'make',
-                at: { _ref: 'channel', _enum: 'channel', _value: 'mask' },
-                new: { _class: 'channel' },
-                using: { _enum: 'userMaskEnabled', _value: 'hideAll' }
-            }
-        ], { synchronousExecution: true });
-    } catch (e) {
-        throw new Error('MASK_INIT_FAILED: ' + String((e && e.message) || e));
-    }
-    // batchPlay may report a failed command as an { _obj: 'error' } entry instead of throwing.
-    const maskInitError = (maskInit || []).find(item => item && item._obj === 'error');
-    if (maskInitError) throw new Error('MASK_INIT_FAILED: ' + maskInitError.message);
+    let hasVerifiedMask = false;
+    if (maskImageData) {
+        // 8. Put single common mask onto Skin group
+        // Initialize with hideAll mask so all pixels outside maskBounds are guaranteed hidden (black).
+        let maskInit = null;
+        try {
+            maskInit = await action.batchPlay([
+                { _obj: 'select', _target: [{ _ref: 'layer', _id: skinGroup.id }], makeVisible: false },
+                {
+                    _obj: 'make',
+                    at: { _ref: 'channel', _enum: 'channel', _value: 'mask' },
+                    new: { _class: 'channel' },
+                    using: { _enum: 'userMaskEnabled', _value: 'hideAll' }
+                }
+            ], { synchronousExecution: true });
+        } catch (e) {
+            throw new Error('MASK_INIT_FAILED: ' + String((e && e.message) || e));
+        }
+        // batchPlay may report a failed command as an { _obj: 'error' } entry instead of throwing.
+        const maskInitError = (maskInit || []).find(item => item && item._obj === 'error');
+        if (maskInitError) throw new Error('MASK_INIT_FAILED: ' + maskInitError.message);
 
-    const maskTargetBounds = maskBounds ? { left: maskBounds.left, top: maskBounds.top } : { left: 0, top: 0 };
-    await imaging.putLayerMask({
-        documentID: doc.id,
-        layerID: skinGroup.id,
-        kind: 'user',
-        imageData: maskImageData,
-        replace: false,
-        targetBounds: maskTargetBounds
-    });
-
-    // 9. Post-write mask verification on Skin group
-    let verifiedMask = null;
-    try {
-        verifiedMask = await imaging.getLayerMask({
+        const maskTargetBounds = maskBounds ? { left: maskBounds.left, top: maskBounds.top } : { left: 0, top: 0 };
+        await imaging.putLayerMask({
             documentID: doc.id,
             layerID: skinGroup.id,
             kind: 'user',
-            sourceBounds: maskBounds
+            imageData: maskImageData,
+            replace: false,
+            targetBounds: maskTargetBounds
         });
-    } catch (err) {
-        throw new Error('MASK_VERIFICATION_FAILED: Could not read back created layer mask: ' + String((err && err.message) || err));
-    }
-    if (!verifiedMask || !verifiedMask.imageData) {
-        throw new Error('MASK_WRITE_FAILED: putLayerMask did not attach user mask to Skin group');
-    }
 
-    // Verify bounds match requested source mask bounds exactly
-    if (maskBounds && verifiedMask.sourceBounds) {
-        const vb = verifiedMask.sourceBounds;
-        if (vb.left !== maskBounds.left || vb.top !== maskBounds.top || vb.right !== maskBounds.right || vb.bottom !== maskBounds.bottom) {
-            throw new Error('MASK_BOUNDS_MISMATCH: Verified mask bounds ' + JSON.stringify(vb) + ' do not match expected mask bounds ' + JSON.stringify(maskBounds));
+        // 9. Post-write mask verification on Skin group
+        let verifiedMask = null;
+        try {
+            verifiedMask = await imaging.getLayerMask({
+                documentID: doc.id,
+                layerID: skinGroup.id,
+                kind: 'user',
+                sourceBounds: maskBounds
+            });
+        } catch (err) {
+            throw new Error('MASK_VERIFICATION_FAILED: Could not read back created layer mask: ' + String((err && err.message) || err));
         }
-    }
+        if (!verifiedMask || !verifiedMask.imageData) {
+            throw new Error('MASK_WRITE_FAILED: putLayerMask did not attach user mask to Skin group');
+        }
 
-    // Verify mask pixel buffer is non-empty and bit-for-bit matches expected source mask bytes
-    let vData = null;
-    if (typeof verifiedMask.imageData.getData === 'function') {
-        vData = await verifiedMask.imageData.getData();
-    } else if (verifiedMask.imageData.data) {
-        vData = verifiedMask.imageData.data;
-    }
-    if (!vData || vData.length === 0) {
-        throw new Error('MASK_EMPTY_DATA: Verified mask returned empty pixel buffer');
-    }
-    if (expectedMaskBytes) {
-        if (vData.length !== expectedMaskBytes.length) {
-            throw new Error('MASK_DATA_MISMATCH: Verified mask byte length ' + vData.length + ' does not match expected length ' + expectedMaskBytes.length);
-        }
-        // In a 16-bit document Photoshop hands the selection over as 8-bit values (255 = selected)
-        // but reads the written layer mask back in its 16-bit range (32768 = white), measured on
-        // 21 November 2026 (task20). Compare both on the 8-bit scale: exactly when the source and
-        // the readback have the same depth, within one 8-bit step when Photoshop converted them.
-        const wideRead = vData instanceof Uint16Array, wideSource = expectedMaskBytes instanceof Uint16Array;
-        const tolerance = wideRead === wideSource ? 0 : 1;
-        const on8 = (values, wide, i) => (wide ? X.from16(values[i]) : values[i]);
-        let mismatches = 0;
-        for (let i = 0; i < vData.length; i++) {
-            if (Math.abs(on8(vData, wideRead, i) - on8(expectedMaskBytes, wideSource, i)) > tolerance) {
-                mismatches++;
-                if (mismatches > 10) break;
+        // Verify bounds match requested source mask bounds exactly
+        if (maskBounds && verifiedMask.sourceBounds) {
+            const vb = verifiedMask.sourceBounds;
+            if (vb.left !== maskBounds.left || vb.top !== maskBounds.top || vb.right !== maskBounds.right || vb.bottom !== maskBounds.bottom) {
+                throw new Error('MASK_BOUNDS_MISMATCH: Verified mask bounds ' + JSON.stringify(vb) + ' do not match expected mask bounds ' + JSON.stringify(maskBounds));
             }
         }
-        if (mismatches > 0) {
-            throw new Error('MASK_DATA_MISMATCH: Verified mask pixel data does not match source mask data');
+
+        // Verify mask pixel buffer is non-empty and bit-for-bit matches expected source mask bytes
+        let vData = null;
+        if (typeof verifiedMask.imageData.getData === 'function') {
+            vData = await verifiedMask.imageData.getData();
+        } else if (verifiedMask.imageData.data) {
+            vData = verifiedMask.imageData.data;
         }
-    }
+        if (!vData || vData.length === 0) {
+            throw new Error('MASK_EMPTY_DATA: Verified mask returned empty pixel buffer');
+        }
+        if (expectedMaskBytes) {
+            if (vData.length !== expectedMaskBytes.length) {
+                throw new Error('MASK_DATA_MISMATCH: Verified mask byte length ' + vData.length + ' does not match expected length ' + expectedMaskBytes.length);
+            }
+            // In a 16-bit document Photoshop hands the selection over as 8-bit values (255 = selected)
+            // but reads the written layer mask back in its 16-bit range (32768 = white), measured on
+            // 21 November 2026 (task20). Compare both on the 8-bit scale: exactly when the source and
+            // the readback have the same depth, within one 8-bit step when Photoshop converted them.
+            const wideRead = vData instanceof Uint16Array, wideSource = expectedMaskBytes instanceof Uint16Array;
+            const tolerance = wideRead === wideSource ? 0 : 1;
+            const on8 = (values, wide, i) => (wide ? X.from16(values[i]) : values[i]);
+            let mismatches = 0;
+            for (let i = 0; i < vData.length; i++) {
+                if (Math.abs(on8(vData, wideRead, i) - on8(expectedMaskBytes, wideSource, i)) > tolerance) {
+                    mismatches++;
+                    if (mismatches > 10) break;
+                }
+            }
+            if (mismatches > 0) {
+                throw new Error('MASK_DATA_MISMATCH: Verified mask pixel data does not match source mask data');
+            }
+        }
 
-    const hasVerifiedMask = Boolean(verifiedMask && verifiedMask.imageData);
-    if (typeof verifiedMask.imageData.dispose === 'function') {
-        try { verifiedMask.imageData.dispose(); } catch (e) {}
-    }
+        hasVerifiedMask = true;
+        if (typeof verifiedMask.imageData.dispose === 'function') {
+            try { verifiedMask.imageData.dispose(); } catch (e) {}
+        }
 
-    // Where the texture rect lies outside the mask source, the texture shows unless the Skin mask is black there.
-    const rectBounds = { left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height };
-    if (maskBounds && (rectBounds.left < maskBounds.left || rectBounds.top < maskBounds.top || rectBounds.right > maskBounds.right || rectBounds.bottom > maskBounds.bottom)) {
-        const rectMask = await imaging.getLayerMask({ documentID: doc.id, layerID: skinGroup.id, kind: 'user', sourceBounds: rectBounds });
-        const rectData = await rectMask.imageData.getData();
-        const rb = rectMask.sourceBounds;
-        rectMask.imageData.dispose();
-        for (let i = 0; i < rectData.length; i++) {
-            const x = rb.left + (i % (rb.right - rb.left));
-            const y = rb.top + Math.floor(i / (rb.right - rb.left));
-            const insideSource = x >= maskBounds.left && x < maskBounds.right && y >= maskBounds.top && y < maskBounds.bottom;
-            if (!insideSource && rectData[i] !== 0) throw new Error('MASK_OUTSIDE_NOT_HIDDEN: the Skin mask is not black at ' + x + ',' + y + ', where the texture lies outside the mask source');
+        // Where the texture rect lies outside the mask source, the texture shows unless the Skin mask is black there.
+        const rectBounds = { left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height };
+        if (maskBounds && (rectBounds.left < maskBounds.left || rectBounds.top < maskBounds.top || rectBounds.right > maskBounds.right || rectBounds.bottom > maskBounds.bottom)) {
+            const rectMask = await imaging.getLayerMask({ documentID: doc.id, layerID: skinGroup.id, kind: 'user', sourceBounds: rectBounds });
+            const rectData = await rectMask.imageData.getData();
+            const rb = rectMask.sourceBounds;
+            rectMask.imageData.dispose();
+            for (let i = 0; i < rectData.length; i++) {
+                const x = rb.left + (i % (rb.right - rb.left));
+                const y = rb.top + Math.floor(i / (rb.right - rb.left));
+                const insideSource = x >= maskBounds.left && x < maskBounds.right && y >= maskBounds.top && y < maskBounds.bottom;
+                if (!insideSource && rectData[i] !== 0) throw new Error('MASK_OUTSIDE_NOT_HIDDEN: the Skin mask is not black at ' + x + ',' + y + ', where the texture lies outside the mask source');
+            }
         }
     }
 
@@ -547,11 +557,36 @@ ${CUTOUT_MASKS}
     timings.createHierarchyMs = Math.round(clock() - t);
     timings.totalMs = Math.round(clock() - startedAt);
 
+${REPLACE_CARRY}
     // Existing layer visibility, geometry and hierarchy must survive the entire apply,
     // including native mask readback calls. Treat an indirect native side effect as failure.
     if (!skinOriginalScenePreserved()) {
         throw new Error('EXISTING_LAYERS_CHANGED: Applying Skin changed a pre-existing layer');
     }
+    // task35: after the texture and the existing scene have passed verification, the stencil
+    // goes hidden into the new group, like Face Map, so the person can see where the texture
+    // lies. The same History step puts it back on Undo. A layer that cannot move (for example
+    // a locked one) is only hidden where it is. Nothing here may fail the written texture.
+    let stencilLayer = null;
+    if (EXPECT.areolaStencil) {
+        const stencil = skinAllLayers(doc).find(layer => layer.id === EXPECT.areolaStencil.id);
+        if (stencil) {
+            try {
+                if (skinGroup.layers[0]?.id !== stencil.id) await stencil.move(skinGroup, C.ElementPlacement.PLACEINSIDE);
+            } catch (moveError) {}
+            try { stencil.visible = false; } catch (hideError) {}
+            const inside = Array.from(skinGroup.layers || []).some(layer => layer.id === stencil.id);
+            // Author's decision of 3 December 2026: inside the group the stencil carries the system
+            // name, so every group reads the same. Undo restores the person's name with the rest.
+            const previousName = stencil.name;
+            if (inside && EXPECT.areolaStencil.name && stencil.name !== EXPECT.areolaStencil.name) {
+                try { stencil.name = EXPECT.areolaStencil.name; } catch (renameError) {}
+            }
+            stencilLayer = { id: stencil.id, name: stencil.name, inGroup: inside ? skinGroup.id : null, visible: Boolean(stencil.visible),
+                ...(stencil.name !== previousName ? { previousName } : {}) };
+        }
+    }
+${REPLACE_FINISH}
 
     return {
         ok: true,
@@ -567,14 +602,16 @@ ${CUTOUT_MASKS}
                 blendMode: String(skinGroup.blendMode),
                 opacity: skinGroup.opacity,
                 hasUserMask: hasVerifiedMask,
-                mask: {
+                mask: hasVerifiedMask ? {
                     source: EXPECT.maskSource,
                     bounds: maskBounds ? { left: +maskBounds.left, top: +maskBounds.top, right: +maskBounds.right, bottom: +maskBounds.bottom } : null
-                }
+                } : null
             },
             subgroups: ${DESCRIBE_GROUPS},
             cutout: (EXPECT.masks || []).length ? { groups: cutoutGroups, rect: EXPECT.masks[0].rect } : null,
             ...(faceMapLayer ? { faceMap: faceMapLayer } : {}),
+            ...(stencilLayer ? { stencil: stencilLayer } : {}),
+            ...(skinReplacedInfo ? { replaced: skinReplacedInfo } : {}),
             // task31: the common Skin group that holds this part folder (mainGroup).
             ...(partParent ? { skinGroup: { id: partParent.id, name: partParent.name, created: !skinTargetGroup } } : {})
         },

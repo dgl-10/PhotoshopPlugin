@@ -58,14 +58,13 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
         failPutPixelsOnCall: null,
         failCreateImageDataOnCall: null,
         failDeleteIds: new Set(),
+        // task35: layers whose Layer.move() throws.
+        failMoveLayerIds: new Set(),
+        // task35: layers whose batchPlay "get" descriptor read throws.
+        failGetLayerIds: new Set(),
         // task20: fail the putLayerMask call with this 1-based number, or on a layer of this name.
         failPutLayerMaskOnCall: null,
         failPutLayerMaskOnLayerName: null,
-        // task20: synthetic RGB picture the Imaging getPixels reads: { width, height, data } chunky
-        // 8-bit RGB in document coordinates (origin 0,0), or null when a test supplies none.
-        documentPixels: null,
-        // task20: 8 or 16; 16 makes getSelection answer Photoshop's 0..32768 range as Uint16Array.
-        selectionComponentSize: 8,
         getPixelsCalls: 0,
         failAllDeletes: false,
         // Optional one-shot host side effect used to test the original-scene mutation guard.
@@ -296,6 +295,9 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             layerMaskDensity: props.layerMaskDensity !== undefined ? props.layerMaskDensity : 100,
             layerMaskFeather: props.layerMaskFeather !== undefined ? props.layerMaskFeather : 0,
             layers: kind === 'group' ? [] : undefined,
+            // task35: Photoshop reports the Background layer through this flag.
+            isBackgroundLayer: props.isBackgroundLayer === true,
+            get boundsNoEffects() { return this.bounds; },
             get bounds() {
                 if (kind === 'group') {
                     if (!this.layers || !this.layers.length) return { left: 0, top: 0, right: 0, bottom: 0 };
@@ -315,14 +317,22 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             },
             async delete() {
                 if (state.failAllDeletes || state.failDeleteIds.has(layer.id)) throw new Error('The layer could not be deleted');
-                if (layer.parent && Array.isArray(layer.parent.layers)) {
-                    layer.parent.layers = layer.parent.layers.filter(other => other !== layer);
-                } else {
-                    doc.layers = doc.layers.filter(other => other !== layer);
-                }
+                // Observed in Photoshop on the task35 live run (3 December 2026): Layer.delete() on a
+                // group removes the group only; its children stay, in the group's place.
+                const inGroup = Boolean(layer.parent && Array.isArray(layer.parent.layers));
+                const siblings = inGroup ? layer.parent.layers : doc.layers;
+                const at = siblings.indexOf(layer);
+                const children = Array.isArray(layer.layers) ? layer.layers : [];
+                for (const child of children) child.parent = layer.parent || null;
+                const next = siblings.filter(other => other !== layer);
+                if (children.length) next.splice(at < 0 ? next.length : at, 0, ...children);
+                if (inGroup) layer.parent.layers = next;
+                else doc.layers = next;
                 doc.changedInScript = true;
             },
             async move(relativeObject, placement) {
+                // task35: a layer Photoshop refuses to move (for example a locked one).
+                if (state.failMoveLayerIds.has(layer.id)) throw new Error('The layer could not be moved');
                 if (!relativeObject || relativeObject.id === layer.id) {
                     throw new Error('Layer.move requires a different relative layer');
                 }
@@ -402,6 +412,8 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             if (entry.opacity !== undefined) layer.opacity = entry.opacity;
             if (entry.fillOpacity !== undefined) layer.fillOpacity = entry.fillOpacity;
             if (entry.blendMode !== undefined) layer.blendMode = entry.blendMode;
+            // task35: a ready-made pixel window { left, top, width, height, data } (chunky RGBA).
+            if (entry.pixels) layer.pixels = { ...entry.pixels, data: entry.pixels.data.slice() };
             layer.parent = parent || null;
             if (layer.kind === 'group') {
                 layer.layers = (entry.children || []).map(child => buildLayer(child, layer));
@@ -412,7 +424,7 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
         if (Array.isArray(spec.layerTree)) {
             doc.layers = spec.layerTree.map(entry => buildLayer(entry, null));
         } else {
-            const background = makeLayer(doc, 'Background');
+            const background = makeLayer(doc, 'Background', 'pixel', { isBackgroundLayer: true });
             doc.layers.push(background);
         }
         const initialActive = spec.activeLayerName
@@ -470,8 +482,7 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
     // task20, measured in Photoshop on 21 November 2026 (task20-output/live/23-format.json): in a
     // 16-bit document getLayerMask answers Photoshop's 0..32768 range as Uint16Array, but
     // getSelection still answers 8-bit values (Uint8Array, 255 = selected). 8-bit documents use
-    // Uint8Array for both. (state.selectionComponentSize = 16 makes getSelection answer 16-bit
-    // values, to exercise code that must accept either.)
+    // Uint8Array for both.
     const wideDocument = () => doc.bitsPerChannel === CONSTANTS.BitsPerChannelType.SIXTEEN;
     const to16 = v => Math.round(v * 32768 / 255);
     function selectionRect(s) {
@@ -509,36 +520,13 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
         set(value) { rawSelection = value; }
     });
 
-    /**
-     * Area-average resampling of a window of a source grid, the way Imaging's targetSize reads a
-     * region at a reduced size. Cells outside the source take `outside`.
-     *
-     * @param {(x: number, y: number, c: number) => number} at - Source value at document pixel x, y.
-     * @param {{left: number, top: number, right: number, bottom: number}} window - Source window.
-     * @param {{width: number, height: number}} target - Result grid.
-     * @param {number} components - Values per cell.
-     * @returns {Float64Array} Chunky averaged values.
-     */
-    function resampleWindow(at, window, target, components) {
-        const sw = window.right - window.left, sh = window.bottom - window.top;
-        const out = new Float64Array(target.width * target.height * components);
-        for (let ty = 0; ty < target.height; ty++) {
-            const ya = window.top + ty * sh / target.height, yb = window.top + (ty + 1) * sh / target.height;
-            const y0 = Math.floor(ya), y1 = Math.max(y0 + 1, Math.ceil(yb));
-            for (let tx = 0; tx < target.width; tx++) {
-                const xa = window.left + tx * sw / target.width, xb = window.left + (tx + 1) * sw / target.width;
-                const x0 = Math.floor(xa), x1 = Math.max(x0 + 1, Math.ceil(xb));
-                for (let c = 0; c < components; c++) {
-                    let sum = 0;
-                    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += at(x, y, c);
-                    out[(ty * target.width + tx) * components + c] = sum / ((x1 - x0) * (y1 - y0));
-                }
-            }
-        }
-        return out;
-    }
     const other = makeDocument({ id: 99, name: 'another.psd', width: 300, height: 300 });
-    const app = { documents: [doc, other], activeDocument: other };
+    const app = {
+        documents: [doc, other], activeDocument: other,
+        SolidColor: class { constructor() { this.rgb = {}; } },
+        set foregroundColor(color) { state.foregroundColor = color.rgb; },
+        set backgroundColor(color) { state.backgroundColor = color.rgb; }
+    };
 
     const imaging = {
         async getSelection(options) {
@@ -547,33 +535,8 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             const s = doc.selection;
             const w = s.width || doc.width;
             const h = s.height || doc.height;
-            if (options && options.sourceBounds) {
-                // task20: a window of the selection, optionally reduced to targetSize (UXP Imaging
-                // getSelection). Cells outside the supplied mask are not selected.
-                const win = options.sourceBounds;
-                const r = selectionRect(s);
-                const target = options.targetSize || { width: win.right - win.left, height: win.bottom - win.top };
-                const avg = resampleWindow((x, y) => {
-                    const mx = x - r.left, my = y - r.top;
-                    if (mx < 0 || my < 0 || mx >= r.width || my >= r.height) return 0;
-                    return s.data ? s.data[my * r.width + mx] : 255;
-                }, win, target, 1);
-                const wide = state.selectionComponentSize === 16;
-                const values = wide ? new Uint16Array(avg.length) : new Uint8Array(avg.length);
-                for (let i = 0; i < avg.length; i++) values[i] = wide ? Math.round(avg[i] * 32768 / 255) : Math.round(avg[i]);
-                state.imageDataCreated += 1;
-                return {
-                    imageData: {
-                        width: target.width, height: target.height, components: 1, data: values,
-                        getData: async () => values,
-                        dispose() { state.imageDataDisposed += 1; }
-                    },
-                    sourceBounds: { left: win.left, top: win.top, right: win.right, bottom: win.bottom }
-                };
-            }
             state.imageDataCreated += 1;
-            let wholeData = s.data || new Uint8Array(w * h).fill(255);
-            if (state.selectionComponentSize === 16) wholeData = Uint16Array.from(wholeData, to16);
+            const wholeData = s.data || new Uint8Array(w * h).fill(255);
             return {
                 imageData: {
                     width: w,
@@ -591,31 +554,42 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                 }
             };
         },
-        // task20: the composite of a window of the synthetic picture in state.documentPixels as 8-bit
-        // RGB, optionally reduced to targetSize. Options it does not model (colour profile,
-        // applyAlpha) are accepted and ignored; componentSize other than 8 is refused.
+        // Layer pixels only: the stencil reader and the stencil tool read one layer at native size.
         async getPixels(options = {}) {
             state.getPixelsCalls += 1;
-            const source = state.documentPixels;
-            if (!source) throw new Error('The fake has no synthetic picture: set fake.state.documentPixels');
-            if (options.componentSize !== undefined && options.componentSize !== 8) throw new Error('The fake reads 8-bit pixels only');
-            const win = options.sourceBounds || { left: 0, top: 0, right: doc.width, bottom: doc.height };
-            const target = options.targetSize || { width: win.right - win.left, height: win.bottom - win.top };
-            const avg = resampleWindow((x, y, c) => {
-                const cx = Math.min(source.width - 1, Math.max(0, x)), cy = Math.min(source.height - 1, Math.max(0, y));
-                return source.data[(cy * source.width + cx) * 3 + c];
-            }, win, target, 3);
-            const values = new Uint8Array(avg.length);
-            for (let i = 0; i < avg.length; i++) values[i] = Math.round(avg[i]);
-            state.imageDataCreated += 1;
-            return {
-                imageData: {
-                    width: target.width, height: target.height, components: 3, data: values,
-                    getData: async () => values,
+            // Markup uses native-resolution layer pixels, including straight alpha. Test layers
+            // store that pixel window directly so a composite or downsampled read fails loudly.
+            if (options.layerID !== undefined) {
+                const layer = findLayerById(options.layerID);
+                if (!layer?.pixels || options.targetSize || options.applyAlpha !== false || options.componentSize !== 8) {
+                    throw new Error('Expected the prepared layer, native size and retained alpha');
+                }
+                // Documented UXP behaviour: sourceBounds is trimmed to the region that holds pixel
+                // data, and the returned sourceBounds says which region came back.
+                const p = layer.pixels;
+                const want = options.sourceBounds || { left: p.left, top: p.top, right: p.left + p.width, bottom: p.top + p.height };
+                const left = Math.max(p.left, want.left), top = Math.max(p.top, want.top);
+                const right = Math.min(p.left + p.width, want.right), bottom = Math.min(p.top + p.height, want.bottom);
+                if (right <= left || bottom <= top) throw new Error('The fake layer has no pixel data inside sourceBounds');
+                const width = right - left, height = bottom - top;
+                // A 16-bit layer (0..32768) is read back as 8-bit when componentSize 8 is requested.
+                const wide = p.data instanceof Uint16Array;
+                const data = new Uint8Array(width * height * 4);
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        for (let c = 0; c < 4; c++) {
+                            const v = p.data[((top - p.top + y) * p.width + (left - p.left + x)) * 4 + c];
+                            data[(y * width + x) * 4 + c] = wide ? Math.round(v * 255 / 32768) : v;
+                        }
+                    }
+                }
+                state.imageDataCreated += 1;
+                return { sourceBounds: { left, top, right, bottom }, imageData: {
+                    width, height, components: 4, getData: async () => data,
                     dispose() { state.imageDataDisposed += 1; }
-                },
-                sourceBounds: { left: win.left, top: win.top, right: win.right, bottom: win.bottom }
-            };
+                } };
+            }
+            throw new Error('The fake reads layer pixels only (layerID); the composite is not modelled');
         },
         async getLayerMask({ documentID, layerID, kind, sourceBounds }) {
             state.getLayerMaskCalls = (state.getLayerMaskCalls || 0) + 1;
@@ -752,6 +726,42 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             const target = app.documents.find(d => d.id === documentID);
             const layer = findLayerById(layerID, target ? target.layers : doc.layers);
             if (!layer) throw new Error('no such layer');
+            if (layer.kind !== 'pixel') throw new Error('The target layer must be a pixel layer');
+            if (replace === false && layer.pixels) {
+                // Documented UXP behaviour: replace false adds the new pixels to the existing
+                // content of the layer (straight-alpha "over"); the layer then spans both.
+                const old = layer.pixels;
+                const wide = imageData.data instanceof Uint16Array;
+                const top = wide ? 32768 : 255;
+                // Older pixels are converted to the unit of the new ones.
+                const convert = v => (old.data instanceof Uint16Array) === wide ? v
+                    : wide ? Math.round(v * 32768 / 255) : Math.round(v * 255 / 32768);
+                const left = Math.min(old.left, targetBounds.left), upper = Math.min(old.top, targetBounds.top);
+                const right = Math.max(old.left + old.width, targetBounds.left + imageData.width);
+                const bottom = Math.max(old.top + old.height, targetBounds.top + imageData.height);
+                const width = right - left, height = bottom - upper;
+                const merged = wide ? new Uint16Array(width * height * 4) : new Uint8Array(width * height * 4);
+                const put = (source, sx, sy, sw, sh, conv) => {
+                    for (let y = 0; y < sh; y++) {
+                        for (let x = 0; x < sw; x++) {
+                            const from = (y * sw + x) * 4, at = ((sy - upper + y) * width + (sx - left + x)) * 4;
+                            const srcA = conv(source[from + 3]) / top, dstA = merged[at + 3] / top;
+                            const outA = srcA + dstA * (1 - srcA);
+                            if (outA <= 0) continue;
+                            for (let c = 0; c < 3; c++) {
+                                merged[at + c] = Math.round((conv(source[from + c]) * srcA + merged[at + c] * dstA * (1 - srcA)) / outA);
+                            }
+                            merged[at + 3] = Math.round(outA * top);
+                        }
+                    }
+                };
+                put(old.data, old.left, old.top, old.width, old.height, convert);
+                put(imageData.data, targetBounds.left, targetBounds.top, imageData.width, imageData.height, v => v);
+                layer.pixels = { left, top: upper, width, height, data: merged, componentSize: imageData.componentSize,
+                    colorProfile: imageData.colorProfile, fullRange: imageData.fullRange, replace };
+                doc.changedInScript = true;
+                return;
+            }
             layer.pixels = {
                 left: targetBounds.left,
                 top: targetBounds.top,
@@ -763,6 +773,7 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                 fullRange: imageData.fullRange,
                 replace
             };
+            doc.changedInScript = true;
         }
     };
 
@@ -807,6 +818,12 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
         batchPlay: async (commands) => {
             if (!Array.isArray(commands)) return [];
             return commands.map(cmd => {
+                if (cmd?._obj === 'select' && cmd._target?.[0]?._ref === 'paintbrushTool') {
+                    // Real batchPlay reports a failed command as an error entry, without throwing.
+                    if (state.failPaintbrushSelect) return { _obj: 'error', message: 'select paintbrushTool failed', result: -25922 };
+                    state.activeTool = 'paintbrushTool';
+                    return {};
+                }
                 if (cmd && cmd._obj === 'select' && Array.isArray(cmd._target) && cmd._target[0] && cmd._target[0]._ref === 'layer') {
                     state.selectedLayerId = cmd._target[0]._id;
                     const selected = findLayerById(state.selectedLayerId);
@@ -834,6 +851,8 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                 }
                 if (cmd && cmd._obj === 'get' && Array.isArray(cmd._target)) {
                     const layerRef = cmd._target.find(t => t._ref === 'layer');
+                    // A descriptor read that fails, for the layers a test names.
+                    if (layerRef && state.failGetLayerIds.has(layerRef._id)) throw new Error('get layer descriptor failed');
                     if (layerRef && layerRef._id !== undefined) {
                         const l = findLayerById(layerRef._id, doc.layers);
                         if (l) {

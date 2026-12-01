@@ -89,6 +89,7 @@ function createWasmInstance(formulaId) {
     const instance = new WebAssembly.Instance(loadWasmModule(formulaId), {});
     const exports = instance.exports;
     const functions = ['skinbench_alloc', 'skinbench_dealloc', 'skinbench_compute', 'skinbench_response_ptr', 'skinbench_response_len'];
+    if (definition(formulaId).areolaInput === 2) functions.push('skinbench_compute_with_mask');
     if (!(exports.memory instanceof WebAssembly.Memory) || functions.some(key => typeof exports[key] !== 'function')) {
         throw new Error(`${definition(formulaId).fileName}: required SkinBench ABI exports are missing.`);
     }
@@ -100,16 +101,29 @@ function createWasmInstance(formulaId) {
  * Allocation and compute may grow memory, invalidating prior JS views; create each view
  * only after the call that can grow it. No view into Wasm is returned to a caller.
  */
-function executeWasm(formulaId, request, targetInstance = null) {
-    const fileName = definition(formulaId).fileName;
+function executeWasm(formulaId, request, targetInstance = null, areolaMask = null) {
+    const { fileName, areolaInput } = definition(formulaId);
+    if (areolaMask !== null && (areolaInput !== 2 || !(areolaMask instanceof Uint8Array)
+        || areolaMask.length !== request.width * request.height * 2)) {
+        throw new Error(`${fileName}: an areola stencil needs the v2 ABI and two bytes per patch pixel.`);
+    }
     const { exports } = targetInstance || createWasmInstance(formulaId);
     const input = Buffer.from(JSON.stringify(request), 'utf8');
     const ptr = exports.skinbench_alloc(input.length);
     if (!ptr) throw new Error(`${fileName}: Wasm request allocation failed.`);
+    let maskPtr = 0;
     try {
-        new Uint8Array(exports.memory.buffer).set(input, ptr);
+        if (areolaMask) {
+            maskPtr = exports.skinbench_alloc(areolaMask.length);
+            if (!maskPtr) throw new Error(`${fileName}: Wasm stencil allocation failed.`);
+        }
+        // Either allocation may grow linear memory. Create the view after both allocations.
+        const inputMemory = new Uint8Array(exports.memory.buffer);
+        inputMemory.set(input, ptr);
+        if (areolaMask) inputMemory.set(areolaMask, maskPtr);
         const started = performance.now();
-        const code = exports.skinbench_compute(ptr, input.length);
+        const code = areolaMask ? exports.skinbench_compute_with_mask(ptr, input.length, maskPtr, areolaMask.length)
+            : exports.skinbench_compute(ptr, input.length);
         const computeMs = Math.round((performance.now() - started) * 1000) / 1000;
         const responsePtr = exports.skinbench_response_ptr();
         const responseLen = exports.skinbench_response_len();
@@ -151,6 +165,7 @@ function executeWasm(formulaId, request, targetInstance = null) {
         return { status: header.status, header, layers, faceMap, diagnostics: header.diagnostics || {}, computeMs,
             wasmMemoryBytes: memory.byteLength };
     } finally {
+        if (maskPtr) exports.skinbench_dealloc(maskPtr, areolaMask.length);
         exports.skinbench_dealloc(ptr, input.length);
     }
 }
