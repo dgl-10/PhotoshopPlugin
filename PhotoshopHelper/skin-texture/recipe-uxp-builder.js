@@ -11,7 +11,8 @@ const path = require('node:path');
 const { CREATE_HIERARCHY, DESCRIBE_GROUPS } = require('./recipe-hierarchy-script');
 const { SCENE_GUARD } = require('./recipe-scene-guard-script');
 // task35: redo the areolas in place when the corrected stencil lies in an earlier group.
-const { REPLACE_RESOLVE, REPLACE_MASK, REPLACE_MASK_CHECKS, REPLACE_CARRY, REPLACE_FINISH } = require('./areola-replace');
+const { REPLACE_RESOLVE, REPLACE_MASK, REPLACE_MASK_CHECKS, REPLACE_CARRY, REPLACE_FINISH,
+    AREOLA_INPLACE_RESOLVE, AREOLA_INPLACE_PLACEMENT, AREOLA_INPLACE_MASK, AREOLA_INPLACE_APPLY } = require('./areola-replace');
 const { CUTOUT_MASKS } = require('./areola-uxp-script');
 const { FIND_SKIN_GROUP } = require('./body-part-uxp-script');
 
@@ -86,6 +87,14 @@ const startedAt = clock();
 const timings = {};
 const created = [];
 const written = [];
+// Areola re-writes replace pixels in layers that already exist, so created stays empty
+// for that path. These flags are outside the try: the catch must see them. A thrown
+// error does not roll Photoshop back by itself, and created.length is the wrong
+// condition when no new layer was made.
+let skinAreolaInPlace = null;
+let skinTouchExisting = false;
+let skinMasksRead = false;
+let skinAreolaBoundsIgnored = null;
 
 function skinAllLayers(container, out) {
     const list = out || [];
@@ -193,6 +202,8 @@ ${REPLACE_RESOLVE}
         }
     }
     timings.readAndVerifyMs = Math.round(clock() - t);
+${AREOLA_INPLACE_RESOLVE}
+${AREOLA_INPLACE_PLACEMENT}
 
     // 6. Read and verify Mask Source BEFORE creating ANY layers
     t = clock();
@@ -200,6 +211,7 @@ ${REPLACE_RESOLVE}
     let maskBounds = null;
     let maskSrc = EXPECT.maskSource;
 ${REPLACE_MASK}
+${AREOLA_INPLACE_MASK}
 
     if (maskSrc == null && EXPECT.recipe === 'areola_v1') {
         // A standalone Areolas group can use the coverage already written into its layers.
@@ -359,7 +371,16 @@ ${REPLACE_MASK_CHECKS}
 
     t = clock();
 
+    // Shared by the create path and the areola in-place path. Declared here so both
+    // branches, and the mask and result code below, see the same bindings.
+    let skinGroup = null;
+    let formulaGroups = [];
+    let partParent = null;
+    if (skinAreolaInPlace) {
+${AREOLA_INPLACE_APPLY}
+    } else {
 ${CREATE_HIERARCHY}
+    }
 
     // Put the diagnostic layer above the formula groups inside Skin. Its own eye
     // controls the map while Skin's visibility and mask apply to the whole group.
@@ -400,7 +421,21 @@ ${CREATE_HIERARCHY}
     }
 
     let hasVerifiedMask = false;
-    if (maskImageData) {
+    if (skinAreolaInPlace) {
+        // The Areolas group already has whatever mask the person gave it. Writing the
+        // mask again would rebuild it and reset density, feather and the link. Report
+        // the mask that is there; do not create another one.
+        skinMasksRead = true;
+        let groupMaskDesc = null;
+        try {
+            [groupMaskDesc] = await action.batchPlay([{ _obj: 'get',
+                _target: [{ _ref: 'layer', _id: skinGroup.id }, { _ref: 'document', _id: doc.id }]
+            }], { synchronousExecution: false });
+        } catch (e) {
+            throw new Error('LAYER_MASK_READ_FAILED: Could not read the Areolas group mask after updating its layers: ' + String((e && e.message) || e));
+        }
+        hasVerifiedMask = Boolean(groupMaskDesc && groupMaskDesc.hasUserMask === true);
+    } else if (maskImageData) {
         // 8. Put single common mask onto Skin group
         // Initialize with hideAll mask so all pixels outside maskBounds are guaranteed hidden (black).
         let maskInit = null;
@@ -524,8 +559,12 @@ ${CUTOUT_MASKS}
         }
     }
 
-    // Verify that component layers have NO user mask attached
+    // Verify that component layers have NO user mask attached.
+    // Areola layers overwritten in place are allowed to keep the mask the person added.
+    // Those masks were compared, byte for byte, before this loop.
+    const skinInPlaceLayerIds = skinAreolaInPlace ? skinAreolaInPlace.map(item => item.layer.id) : [];
     for (const compLayer of written) {
+        if (skinInPlaceLayerIds.indexOf(compLayer.id) !== -1) continue;
         let compMask = null;
         try {
             compMask = await imaging.getLayerMask({ documentID: doc.id, layerID: compLayer.id, kind: 'user' });
@@ -539,6 +578,8 @@ ${CUTOUT_MASKS}
     // Collapse every formula and areola subgroup after mask setup/verification so the
     // Layers panel stays compact while the outer Skin/Areolas container remains expanded.
     // Selecting skinGroup first ensures no child layer stays active and re-expands its folder.
+    // An areola re-write leaves the person's expanded or collapsed state alone.
+    if (!skinAreolaInPlace) {
     const collapseCommands = [
         { _obj: 'select', _target: [{ _ref: 'layer', _id: skinGroup.id }], makeVisible: false },
         ...formulaGroups.map(({ group }) => ({
@@ -553,6 +594,7 @@ ${CUTOUT_MASKS}
     const collapseResult = await action.batchPlay(collapseCommands, { synchronousExecution: true });
     const collapseError = (collapseResult || []).find(item => item && item._obj === 'error');
     if (collapseError) throw new Error('GROUP_COLLAPSE_FAILED: ' + collapseError.message);
+    }
 
     timings.createHierarchyMs = Math.round(clock() - t);
     timings.totalMs = Math.round(clock() - startedAt);
@@ -560,7 +602,10 @@ ${CUTOUT_MASKS}
 ${REPLACE_CARRY}
     // Existing layer visibility, geometry and hierarchy must survive the entire apply,
     // including native mask readback calls. Treat an indirect native side effect as failure.
-    if (!skinOriginalScenePreserved()) {
+    // After every mask read on this path, including the areola mask comparisons above.
+    // bounds of overwritten areola layers (and the groups that contain them) may change.
+    // Passing nothing is the strict check used by skin, face and body-part writes.
+    if (!skinOriginalScenePreserved(skinAreolaBoundsIgnored)) {
         throw new Error('EXISTING_LAYERS_CHANGED: Applying Skin changed a pre-existing layer');
     }
     // task35: after the texture and the existing scene have passed verification, the stencil
@@ -572,7 +617,9 @@ ${REPLACE_CARRY}
         const stencil = skinAllLayers(doc).find(layer => layer.id === EXPECT.areolaStencil.id);
         if (stencil) {
             try {
-                if (skinGroup.layers[0]?.id !== stencil.id) await stencil.move(skinGroup, C.ElementPlacement.PLACEINSIDE);
+                // An areola re-write keeps the stencil where the person left it. Moving it
+                // would change the layer order this path is required to preserve.
+                if (!skinAreolaInPlace && skinGroup.layers[0]?.id !== stencil.id) await stencil.move(skinGroup, C.ElementPlacement.PLACEINSIDE);
             } catch (moveError) {}
             try { stencil.visible = false; } catch (hideError) {}
             const inside = Array.from(skinGroup.layers || []).some(layer => layer.id === stencil.id);
@@ -623,7 +670,11 @@ ${REPLACE_FINISH}
     // history-suspended. Restoring it also undoes indirect edits to existing layers that
     // deleting only our new objects cannot repair. The plugin still owns the modal scope.
     let historyRestored = false;
-    if (created.length && skinPreviousHistoryState) {
+    // History is restored after the mask reads that led here, not before them.
+    // skinMasksRead covers a failure during those reads. skinTouchExisting covers a
+    // failure after some areola layers were already overwritten. created.length alone
+    // misses that case because those layers are not new objects.
+    if ((created.length || skinTouchExisting || skinMasksRead) && skinPreviousHistoryState) {
         try {
             doc.activeHistoryState = skinPreviousHistoryState;
             historyRestored = skinOriginalScenePreserved();
@@ -641,8 +692,21 @@ ${REPLACE_FINISH}
             leftover.push(id);
         }
     }
+    // This check also runs after the reads above. It is strict: history restoration
+    // has to bring pixel bounds and mask settings back, not merely the layers we
+    // were allowed to resize on the success path.
     const existingScenePreserved = skinOriginalScenePreserved();
-    const changed = !existingScenePreserved ? 'partial' : (created.length === 0 ? false : (leftover.length ? 'partial' : 'rolled_back'));
+    // The scene snapshot has no pixel bytes. A same-rectangle areola overwrite therefore
+    // still looks preserved after the first layers were replaced, whenever history was
+    // missing or the restore did not run. created.length stays 0 on that path, so the
+    // old answer would say the document was unchanged. Those pixels may be the new ones:
+    // report a partial change. A failure that never reached a pixel write, including a
+    // mask read that changed nothing, still reports unchanged. A restore that brought
+    // the snapshot back stays rolled_back.
+    const changed = !existingScenePreserved ? 'partial'
+        : ((created.length || skinTouchExisting) && historyRestored ? 'rolled_back'
+            : (skinTouchExisting ? 'partial'
+                : (created.length === 0 ? false : (leftover.length ? 'partial' : 'rolled_back'))));
     return {
         ok: false,
         code: skinCodeOf(error),
@@ -653,6 +717,8 @@ ${REPLACE_FINISH}
         rolledBack,
         leftover,
         historyRestored,
+        // Pixels of existing layers were restored, and no new layer was created.
+        restoredExisting: Boolean(skinTouchExisting && historyRestored && created.length === 0),
         existingScenePreserved,
         timings
     };

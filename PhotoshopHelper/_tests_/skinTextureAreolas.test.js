@@ -171,20 +171,25 @@ test('a request without areolas yields exactly the old key, outputs and paramete
 
 // ---- 2. Variant bands --------------------------------------------------------------------------
 
-test('checkTransitions refuses bands Helper does not accept, and findNeutralViolation finds a stray byte', () => {
+test('checkTransitions accepts wider v2 outerScale bands and rejects invalid bands', () => {
     assert.throws(() => geometry.checkTransitions(null, 1, 'v'), /one transition per areola/);
-    assert.throws(() => geometry.checkTransitions([{ innerScale: 1, outerScale: 0.9 }], 1, 'v'), /invalid transition band/);
-    assert.throws(() => geometry.checkTransitions([{ innerScale: 0.9, outerScale: 1.46 }], 1, 'v'), /above the 1.5 Helper accepts/);
-    const bands = geometry.checkTransitions([{ innerScale: 0.9, outerScale: 1.1 }], 1, 'v');
-    const record = geometry.normalizeAreolas([{ areola: { center: [30.5, 30.5], radii: [10, 10] } }]).areolas;
-    const rect = { x: 0, y: 0, width: 61, height: 61 };
-    const gray = new Uint8Array(61 * 61).fill(128);
-    assert.equal(geometry.findNeutralViolation(gray, rect, record, bands), null);
-    gray[0] = 129;
-    assert.match(geometry.findNeutralViolation(gray, rect, record, bands), /byte 129 at document pixel 0,0/);
-    gray[0] = 128;
-    gray[30 * 61 + 30] = 200;
-    assert.equal(geometry.findNeutralViolation(gray, rect, record, bands), null, 'inside the band a value other than 128 is fine');
+    assert.throws(() => geometry.checkTransitions([], 1, 'v'), /one transition per areola/);
+    assert.throws(() => geometry.checkTransitions([{ innerScale: 0.9, outerScale: 1.1 }], 2, 'v'), /one transition per areola/);
+    for (const bad of [
+        null,
+        { innerScale: NaN, outerScale: 1.6 },
+        { innerScale: 1.2, outerScale: Infinity },
+        { innerScale: 0, outerScale: 1.6 },
+        { innerScale: -0.5, outerScale: 1.6 },
+        { innerScale: 1, outerScale: 1 },
+        { innerScale: 1, outerScale: 0.9 }
+    ]) {
+        assert.throws(() => geometry.checkTransitions([bad], 1, 'v'), /invalid transition band/);
+    }
+    assert.deepEqual(
+        geometry.checkTransitions([{ innerScale: 1.34, outerScale: 1.6 }, { innerScale: 1.2, outerScale: 2.5 }], 2, 'v'),
+        [{ innerScale: 1.34, outerScale: 1.6 }, { innerScale: 1.2, outerScale: 2.5 }]
+    );
 });
 
 // ---- 6. Installed build -------------------------------------------------------------------

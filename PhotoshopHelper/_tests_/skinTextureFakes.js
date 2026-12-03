@@ -56,6 +56,11 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
         imageDataDisposed: 0,
         putPixelsCalls: 0,
         failPutPixelsOnCall: null,
+        // Each batchPlay "set" of userMaskLinked, in call order. An areola re-write
+        // that changes the pixel rectangle has to record false, then the original
+        // link, and a test reads this list. It is instrumentation, not a document
+        // property, so history restoration does not clear it.
+        userMaskLinkWrites: [],
         failCreateImageDataOnCall: null,
         failDeleteIds: new Set(),
         // task35: layers whose Layer.move() throws.
@@ -187,6 +192,11 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                     data: layer.pixels.data ? layer.pixels.data.slice() : null
                 } : null,
                 userMaskEnabled: layer._userMaskEnabled,
+                // The link flag has to travel with the snapshot. Restoring pixels
+                // without it would leave a mask unlinked after a failed re-write,
+                // and the apply script's strict scene check would then refuse the
+                // rollback. Stored as a boolean: omitted and true are both linked.
+                userMaskLinked: layer.userMaskLinked !== false,
                 layerMaskDensity: layer.layerMaskDensity,
                 layerMaskFeather: layer.layerMaskFeather,
                 children: layer.layers ? layer.layers.map(captureLayer) : null
@@ -238,6 +248,7 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                 data: saved.pixels.data ? saved.pixels.data.slice() : null
             } : null;
             layer._userMaskEnabled = saved.userMaskEnabled;
+            layer.userMaskLinked = saved.userMaskLinked !== false;
             layer.layerMaskDensity = saved.layerMaskDensity;
             layer.layerMaskFeather = saved.layerMaskFeather;
             if (saved.children) layer.layers = saved.children.map(child => restoreLayer(child, layer));
@@ -292,6 +303,11 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                 bounds: props.mask.bounds || { left: 0, top: 0, right: 100, bottom: 100 }
             } : null,
             _userMaskEnabled: props.userMaskEnabled !== undefined ? props.userMaskEnabled : (props._userMaskEnabled !== undefined ? props._userMaskEnabled : true),
+            // Photoshop links a user mask unless the person unlinked it. An omitted
+            // flag is linked, which is also how the apply script's scene snapshot
+            // reads `layer.userMaskLinked !== false`. Pass false to build an
+            // already-unlinked mask; the re-write must not force that one back on.
+            userMaskLinked: props.userMaskLinked !== false,
             layerMaskDensity: props.layerMaskDensity !== undefined ? props.layerMaskDensity : 100,
             layerMaskFeather: props.layerMaskFeather !== undefined ? props.layerMaskFeather : 0,
             layers: kind === 'group' ? [] : undefined,
@@ -727,6 +743,24 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             const layer = findLayerById(layerID, target ? target.layers : doc.layers);
             if (!layer) throw new Error('no such layer');
             if (layer.kind !== 'pixel') throw new Error('The target layer must be a pixel layer');
+            // Photoshop 25.3.1, measured on a real RGB 8-bit document: putPixels with
+            // replace true (and with replace omitted, which also replaces) returns
+            // "Photoshop Error. Code: -1" when the target pixel layer has a user mask
+            // that is still linked and the new rectangle differs in origin or in
+            // width/height from the pixels already on the layer. Disabling the mask
+            // does not remove the error. The same origin and the same size still
+            // write while the mask stays linked. A layer with no user mask is not
+            // subject to this check, and replace false is the documented composite
+            // onto existing pixels, which this measurement did not reject.
+            // The areola re-write turns the link off only for the duration of the
+            // call, then puts the original value back. This check exists so a test
+            // fails when that unlink is skipped. It is a model of that measurement,
+            // not a claim about any other Photoshop version.
+            if (layer.mask && layer.userMaskLinked !== false && replace !== false && layer.pixels) {
+                const sameOrigin = layer.pixels.left === targetBounds.left && layer.pixels.top === targetBounds.top;
+                const sameSize = layer.pixels.width === imageData.width && layer.pixels.height === imageData.height;
+                if (!sameOrigin || !sameSize) throw new Error('Photoshop Error. Code: -1');
+            }
             if (replace === false && layer.pixels) {
                 // Documented UXP behaviour: replace false adds the new pixels to the existing
                 // content of the layer (straight-alpha "over"); the layer then spans both.
@@ -849,6 +883,21 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                     }
                     return {};
                 }
+                // Set of the user-mask link only. The descriptor targets the layer
+                // by id, the same shape that worked in Photoshop 25.3.1. A missing
+                // layer is an error entry, which is how batchPlay reports failure
+                // without throwing. The flag is stored on the fake layer so the
+                // following putPixels and the scene snapshot both see it.
+                if (cmd && cmd._obj === 'set' && Array.isArray(cmd._target)
+                    && cmd._target[0] && cmd._target[0]._ref === 'layer'
+                    && cmd.to && Object.prototype.hasOwnProperty.call(cmd.to, 'userMaskLinked')) {
+                    const linkedLayer = findLayerById(cmd._target[0]._id, doc.layers);
+                    if (!linkedLayer) return { _obj: 'error', message: 'The layer is not available' };
+                    linkedLayer.userMaskLinked = cmd.to.userMaskLinked !== false;
+                    state.userMaskLinkWrites.push({ id: linkedLayer.id, linked: linkedLayer.userMaskLinked });
+                    doc.changedInScript = true;
+                    return {};
+                }
                 if (cmd && cmd._obj === 'get' && Array.isArray(cmd._target)) {
                     const layerRef = cmd._target.find(t => t._ref === 'layer');
                     // A descriptor read that fails, for the layers a test names.
@@ -858,6 +907,10 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
                         if (l) {
                             return {
                                 hasUserMask: Boolean(l.mask),
+                                // The real Action Descriptor carries the link. The DOM
+                                // property is not a reliable read on the host, so the
+                                // apply script asks for it here. Omitted means linked.
+                                userMaskLinked: l.userMaskLinked !== false,
                                 userMaskEnabled: l._userMaskEnabled !== false,
                                 userMaskDensity: l.layerMaskDensity !== undefined ? l.layerMaskDensity : 100,
                                 userMaskFeather: l.layerMaskFeather !== undefined ? l.layerMaskFeather : 0,

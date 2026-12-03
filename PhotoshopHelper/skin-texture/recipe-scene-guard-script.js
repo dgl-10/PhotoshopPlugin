@@ -16,16 +16,44 @@ function skinSceneSnapshot(container, ignoreCreated) {
         // task31: skinGrowing (body-part-uxp-script.js) names the common Skin group a part is
         // written into and its parents; only their bounds may change. It is empty otherwise.
         const b = skinGrowing.has(layer.id) ? null : layer.bounds;
+        // Mask link, enabled, density and feather are part of the scene so an areola
+        // pixel overwrite that forgets to put a user mask back is rejected. Layers
+        // created by this write are omitted by the caller, so a new Skin mask does
+        // not have to match the snapshot.
         return { id: layer.id, name: layer.name, kind: String(layer.kind), visible: layer.visible,
             opacity: layer.opacity, blendMode: String(layer.blendMode),
+            userMaskLinked: layer.userMaskLinked !== false,
+            userMaskEnabled: layer._userMaskEnabled !== false,
+            layerMaskDensity: layer.layerMaskDensity,
+            layerMaskFeather: layer.layerMaskFeather,
             bounds: b ? { left: +b.left, top: +b.top, right: +b.right, bottom: +b.bottom } : null,
             children: skinSceneSnapshot(layer, ignoreCreated) };
     });
 }
 const skinOriginalScene = JSON.stringify(skinSceneSnapshot(doc, false));
 const skinPreviousHistoryState = doc.activeHistoryState || null;
-function skinOriginalScenePreserved() {
-    return JSON.stringify(skinSceneSnapshot(doc, true)) === skinOriginalScene;
+// boundsMayChange lists layer ids whose pixel bounds are allowed to differ.
+// An areola re-write replaces pixels inside layers that already existed, so those
+// layers and the groups that contain them change their bounds on purpose. Every
+// other property (name, visibility, opacity, blend, mask link, mask density,
+// mask feather, child order) is still compared, and every other layer is compared
+// in full, including its bounds. Callers that pass nothing keep the strict check
+// the skin, face and body-part writes have always used. The check is meant to run
+// after mask reads: imaging.getLayerMask can change an existing layer as a side
+// effect, and a check taken before that read would miss it.
+function skinRelaxBounds(nodes, ignore) {
+    return (nodes || []).map(node => {
+        const copy = Object.assign({}, node);
+        if (ignore.has(node.id)) copy.bounds = null;
+        copy.children = skinRelaxBounds(node.children, ignore);
+        return copy;
+    });
+}
+function skinOriginalScenePreserved(boundsMayChange) {
+    const current = skinSceneSnapshot(doc, true);
+    if (!boundsMayChange || !boundsMayChange.length) return JSON.stringify(current) === skinOriginalScene;
+    const ignore = new Set(boundsMayChange);
+    return JSON.stringify(skinRelaxBounds(JSON.parse(skinOriginalScene), ignore)) === JSON.stringify(skinRelaxBounds(current, ignore));
 }
 `;
 

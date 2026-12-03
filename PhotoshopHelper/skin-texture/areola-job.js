@@ -109,8 +109,12 @@ function writeIsConsistent(job, structure, layers) {
     const rectOf = component => (component.kind === 'areola' ? job.areola.region.rect : job.request.rect);
     const groups = new Set(layout.components.map(c => c.formulaId));
     const expectsMask = layout.skin || Boolean(job.apply?.maskSource);
-    // task35: an Areolas folder that replaces another one takes that folder's mask only if it had one.
-    const optionalMask = !layout.skin && Boolean(job.apply?.maskSource?.fromReplaced);
+    // The in-place flag lives on the structure argument, which is the script answer being
+    // checked. job.apply.structure is assigned only after this function accepts that answer,
+    // so reading it here was always empty and a finished pixel write was then called inconsistent.
+    // An areola redo leaves the group mask where it is, so either presence is consistent.
+    const inPlaceMask = Boolean(structure && structure.replaced && structure.replaced.inPlace);
+    const optionalMask = inPlaceMask || (!layout.skin && Boolean(job.apply?.maskSource?.fromReplaced));
     if (!structure || (!optionalMask && structure.mainGroup?.hasUserMask !== expectsMask)) return false;
     if (!Array.isArray(structure.subgroups) || structure.subgroups.length !== groups.size) return false;
     if (layers.length !== layout.components.length) return false;
@@ -162,13 +166,21 @@ function appliedText(job, allowAgentComparison = ALLOW_AGENT_FORMULA_COMPARISON)
     if (layout.cutout) parts.push('The general skin cut-out follows the areola stencil weights.');
     const stencil = job.apply?.structure?.stencil;
     if (stencil) {
-        parts.push(stencil.inGroup ? `The stencil layer ${stencil.previousName ? `"${stencil.previousName}", renamed "${stencil.name}",` : `"${stencil.name}"`} now lies hidden inside the new group; showing it shows where the areola texture lies.`
+        const inPlace = Boolean(job.apply?.structure?.replaced?.inPlace);
+        parts.push(stencil.inGroup
+            ? (inPlace
+                ? `The stencil layer "${stencil.name}" stays inside the same group${stencil.visible ? '' : ', hidden'}; showing it shows where the areola texture lies.`
+                : `The stencil layer ${stencil.previousName ? `"${stencil.previousName}", renamed "${stencil.name}",` : `"${stencil.name}"`} now lies hidden inside the new group; showing it shows where the areola texture lies.`)
             : `The stencil layer "${stencil.name}" could not be moved and is ${stencil.visible ? 'still visible' : 'hidden'} where it was.`);
     }
     const tailAction = allowAgentComparison
         ? 'Adjust strength with layer opacity using the returned IDs.'
         : 'Do not switch variants or tune opacity yourself unless the person explicitly asked.';
-    if (job.apply?.maskSource?.fromReplaced) {
+    // In-place writing never builds a group mask, even when mask_source was passed to get
+    // past a disabled mask. Say the existing mask was kept, and do not claim a new one.
+    if (job.apply?.structure?.replaced?.inPlace) {
+        if (job.apply?.structure?.mainGroup?.hasUserMask) parts.push('The outer group keeps the mask it already had.');
+    } else if (job.apply?.maskSource?.fromReplaced) {
         if (job.apply?.structure?.mainGroup?.hasUserMask) parts.push('The outer group has the mask of the group it replaced.');
     } else if (layout.skin || job.apply?.maskSource) {
         parts.push('One common mask from mask_source is on the outer group.');
@@ -198,7 +210,7 @@ function describeAreolas(job) {
             return {
                 id: d.id, label: d.label, group: groupNameOf(d), visible: showsVariant(layout, d, job),
                 variant: d.variant, variant_version: d.variantVersion, sha256: d.sha256,
-                areola_input: d.areolaInput || 1,
+                areola_input: d.areolaInput,
                 areola_mask: stats?.areolaMask ?? null,
                 computed_sha256: core ? core.sha256 : null,
                 layers: d.layers.map(l => l.layerName),

@@ -13,6 +13,16 @@
  * - the new group takes the old group's place; the old group is deleted only when everything in
  *   it, at every depth, is Helper's own; otherwise it stays, hidden, because the rest is the person's.
  * The agent passes nothing new: the stencil's place in the Layers panel is the signal.
+ *
+ * Areola-only jobs (recipe areola_v1, no skin formulas and no body part) are the exception.
+ * When the old Areolas group already contains exactly one of each Areola Formula group and,
+ * inside it, exactly one pixel layer for Nipple, Areola Tubercles and Areola Skin, the write
+ * does not create those layers again and does not move or delete any group. It replaces the
+ * pixels of those existing layers. Identification stays by those names; this module does not
+ * store layer ids or ownership marks between jobs. A name that is missing or that matches
+ * more than one pixel layer is not guessed: that job keeps the older create-and-delete
+ * replacement. Skin formulas (Pores, Unevenness, Furrows), Face Map and body-part folders
+ * are never overwritten this way.
  */
 
 /** Names of the groups this Helper writes: "<base> [<job id>]" with an optional " seed N". */
@@ -82,6 +92,23 @@ function applyDefaults(job, maskSource, skinGroupId, seedChangeConfirmed) {
     };
 }
 
+/**
+ * True only for an areola-only redo. A Skin group, a body-part folder, or a job that
+ * also writes the general skin formulas keeps the create-and-delete replacement.
+ *
+ * @param {object} job
+ * @returns {boolean}
+ */
+function areolaLayersInPlace(job) {
+    if (!job || !job.replaces) return false;
+    const request = job.request || {};
+    if (request.bodyPart) return false;
+    const layout = request.layout;
+    if (!layout || layout.skin) return false;
+    if (layout.areolas === false) return false;
+    return true;
+}
+
 /** EXPECT.replaceGroup of the apply script: the old group and the only names Helper writes in it. */
 function expectation(job, faceMapName) {
     if (!job.replaces) return null;
@@ -93,13 +120,19 @@ function expectation(job, faceMapName) {
         id: job.replaces.id, name: job.replaces.name, faceMap: faceMapName, keptRemark: KEPT_REMARK,
         helperGroups: Object.keys(groupLayers),
         helperLayers: [...new Set(components.map(component => component.layerName))],
-        groupLayers
+        groupLayers,
+        // The script still resolves the layers by name at apply time. This flag only
+        // chooses the areola pixel-overwrite path; it is not a stored layer id.
+        inPlace: areolaLayersInPlace(job)
     };
 }
 
 /** Sentence for next_step of a ready job. */
 function readyText(job) {
     if (!job.replaces) return '';
+    if (areolaLayersInPlace(job)) {
+        return ` The stencil lies in "${job.replaces.name}", so apply updates the pixels of the existing Nipple, Areola Tubercles and Areola Skin layers in the two Areola Formula groups. Their layer IDs stay. Those groups are not moved or deleted. Masks and layer settings already on them are left as they are.`;
+    }
     return ` The stencil lies in "${job.replaces.name}", so apply replaces that group; its mask is reused when mask_source is left out.`;
 }
 
@@ -114,6 +147,10 @@ function appliedText(job) {
     const replaced = job.apply?.structure?.replaced;
     if (!replaced) return '';
     if (!replaced.found) return `The group "${replaced.name}" ${NOT_REPLACED[replaced.reason] || 'was not found'}, so nothing was replaced.`;
+    if (replaced.inPlace) {
+        const seed = job.request.seedFrom === 'replaced group' ? ` The pattern keeps that group's seed ${job.request.params.seed}.` : '';
+        return `Updated the pixels of the existing Nipple, Areola Tubercles and Areola Skin layers in "${replaced.name}". Their layer IDs are unchanged. The old groups were not deleted or moved. Layer settings, order and any user masks on those layers were left as they were.${seed}`;
+    }
     const where = replaced.placed ? ' in place' : '';
     const kept = replaced.deleted ? ' and deleted it'
         : replaced.hidden ? `; it was kept, hidden, because it also holds ${replaced.otherLayers?.length ? `layers Helper did not write (${replaced.otherLayers.join(', ')})` : 'layers it could not delete'}${replaced.renamed ? `, and renamed "${replaced.renamed}"` : ''}`
@@ -127,7 +164,13 @@ function appliedText(job) {
 /** What the job status shows about the replacement. */
 function describe(job) {
     if (!job.replaces) return null;
-    return { group_id: job.replaces.id, group: job.replaces.name, seed_kept: job.request.seedFrom === 'replaced group' };
+    const out = { group_id: job.replaces.id, group: job.replaces.name, seed_kept: job.request.seedFrom === 'replaced group' };
+    // Told up front so the agent does not expect new layer ids or a deleted group.
+    if (areolaLayersInPlace(job)) {
+        out.in_place = true;
+        out.layers_kept = true;
+    }
+    return out;
 }
 
 // Script text of the apply transaction (recipe-uxp-builder.js), in the order it runs.
@@ -189,7 +232,8 @@ const REPLACE_MASK_CHECKS = `
 /** After the new groups exist: the person's visibility, opacity and mask settings carry over. */
 const REPLACE_CARRY = `
     let skinCarried = null;
-    if (skinReplaced) {
+    // Areola in-place writes never copy settings onto new layers: the layers are the old ones.
+    if (skinReplaced && !skinAreolaInPlace) {
         skinCarried = { groups: 0, layers: 0, mask: false };
         // Settings carry over by name. When a name occurs more than once (the person added a layer
         // with Helper's name), which one is Helper's is unknown, so nothing is taken from it.
@@ -239,7 +283,16 @@ const REPLACE_FINISH = `
     if (EXPECT.replaceGroup) {
         skinReplacedInfo = { id: EXPECT.replaceGroup.id, name: EXPECT.replaceGroup.name, found: Boolean(skinReplaced),
             reason: skinReplacedReason, placed: false, deleted: false, hidden: false, carried: skinCarried };
-        if (skinReplaced) {
+        if (skinReplaced && skinAreolaInPlace) {
+            // The Areolas group, both formula groups and every extra layer the person added
+            // stay where they are. Nothing in this branch moves, renames, hides or deletes a group.
+            skinReplacedInfo.placed = false;
+            skinReplacedInfo.deleted = false;
+            skinReplacedInfo.hidden = false;
+            skinReplacedInfo.inPlace = true;
+            skinReplacedInfo.layersKept = true;
+            skinReplacedInfo.updatedLayerIds = skinAreolaInPlace.map(item => item.layer.id);
+        } else if (skinReplaced) {
             const parentId = layer => (layer.parent ? layer.parent.id : null);
             if (!EXPECT.part || parentId(skinGroup) === parentId(skinReplaced)) {
                 try {
@@ -304,7 +357,270 @@ const REPLACE_FINISH = `
     }
 `;
 
+/**
+ * After the old group has been resolved and the exchange files have been read.
+ * Finds the existing areola formula layers by name. A miss or a duplicate leaves
+ * skinAreolaInPlace null so the caller builds a new group the way it always has.
+ * skinAreolaInPlace, skinTouchExisting, skinMasksRead and skinAreolaBoundsIgnored
+ * are declared outside the try so the failure path can see them.
+ */
+const AREOLA_INPLACE_RESOLVE = `
+    if (EXPECT.replaceGroup && EXPECT.replaceGroup.inPlace && skinReplaced) {
+        const wanted = (EXPECT.components || []).filter(item => item.kind === 'areola');
+        // A skin or face component must never be overwritten, even if a caller set the flag.
+        let resolvable = wanted.length > 0 && wanted.length === (EXPECT.components || []).length;
+        const groupsByName = new Map();
+        const targets = [];
+        if (resolvable) {
+            for (const component of wanted) {
+                let group = groupsByName.get(component.formulaName);
+                if (!group) {
+                    const foundGroups = Array.from(skinReplaced.layers || []).filter(layer => layer.layers && layer.name === component.formulaName);
+                    // Two groups with the formula's name: which one is Helper's is unknown.
+                    if (foundGroups.length !== 1) { resolvable = false; break; }
+                    group = foundGroups[0];
+                    groupsByName.set(component.formulaName, group);
+                }
+                const foundLayers = Array.from(group.layers || []).filter(layer => !layer.layers && layer.kind === C.LayerKind.NORMAL && layer.name === component.layerName);
+                // A group that merely shares the layer name is ignored. Two pixel layers
+                // with that name are ambiguous, so the whole in-place write is declined.
+                if (foundLayers.length !== 1) { resolvable = false; break; }
+                targets.push({ componentKey: component.componentKey, group: group, layer: foundLayers[0] });
+            }
+        }
+        if (resolvable) skinAreolaInPlace = targets;
+    }
+`;
+
+/**
+ * skin_group_id on an areola redo. The folder is not moved. The id is accepted only
+ * when it is already the folder's parent; any other id is refused before pixels change.
+ */
+const AREOLA_INPLACE_PLACEMENT = `
+    if (skinAreolaInPlace && EXPECT.part && Number.isInteger(EXPECT.part.skinGroupId)) {
+        // A root folder's parent is the document, which also has layers. Only a real
+        // group parent can match skin_group_id. Anything else, including a different
+        // valid group, is refused while the document is still untouched.
+        const skinParent = skinReplaced.parent;
+        const skinParentId = skinParent && skinParent.layers && Number.isInteger(skinParent.id) ? skinParent.id : null;
+        if (skinParentId !== EXPECT.part.skinGroupId) {
+            return skinRefuse('AREOLA_STAYS_PUT', 'The Areolas folder "' + skinReplaced.name
+                + '" stays where it is. This redo does not move it into group ' + EXPECT.part.skinGroupId
+                + '. Leave skin_group_id out, or pass the id of the group that already contains this folder. Nothing was changed.');
+        }
+    }
+`;
+
+/**
+ * An explicit mask_source on an areola redo. The write does not build a group mask.
+ * A folder that already has one keeps it, which is how a disabled mask is retried.
+ * A folder with none is refused before the source is read and before any pixel write.
+ */
+const AREOLA_INPLACE_MASK = `
+    if (skinAreolaInPlace && maskSrc && !maskSrc.fromReplaced) {
+        let skinGroupMaskDesc = null;
+        try {
+            [skinGroupMaskDesc] = await action.batchPlay([{ _obj: 'get',
+                _target: [{ _ref: 'layer', _id: skinReplaced.id }, { _ref: 'document', _id: doc.id }]
+            }], { synchronousExecution: false });
+        } catch (e) {
+            return skinRefuse('LAYER_MASK_READ_FAILED', 'Could not read whether the group "' + skinReplaced.name
+                + '" has a mask: ' + String((e && e.message) || e) + '. Nothing was changed.');
+        }
+        // batchPlay can report a failed get as { _obj: 'error' } and not throw. That is
+        // not proof the group has no mask, so the write does not continue.
+        if (!skinGroupMaskDesc || skinGroupMaskDesc._obj === 'error') {
+            return skinRefuse('LAYER_MASK_READ_FAILED', 'Could not read whether the group "' + skinReplaced.name
+                + '" has a mask. Nothing was changed.');
+        }
+        if (skinGroupMaskDesc.hasUserMask !== true) {
+            return skinRefuse('AREOLA_MASK_UNCHANGED', 'An areola redo updates the pixels of the existing layers and does not add a mask to "'
+                + skinReplaced.name + '". Leave mask_source out. Nothing was changed.');
+        }
+    }
+`;
+
+/**
+ * Uses the existing Areolas group and the layers AREOLA_INPLACE_RESOLVE found.
+ * Pixels are replaced. Blend mode, opacity, fill, visibility, order and the user
+ * mask are not rewritten. A linked mask is unlinked only while the new rectangle
+ * differs, then the link flag is put back to the value it had. Photoshop 25.3.1
+ * returns -1 from putPixels(replace:true) on a linked mask when the rectangle changes.
+ */
+const AREOLA_INPLACE_APPLY = `
+    skinGroup = skinReplaced;
+    // The placement check already required this parent. Name it in the answer and
+    // do not move the folder. A redo that passed no skin_group_id leaves partParent
+    // null, which is the answer those writes have always returned.
+    if (EXPECT.part && skinTargetGroup && skinReplaced.parent && skinReplaced.parent.id === skinTargetGroup.id) {
+        partParent = skinTargetGroup;
+    }
+    formulaGroups = [];
+    const skinSeenFormula = new Set();
+    for (const target of skinAreolaInPlace) {
+        const component = EXPECT.components.find(item => item.componentKey === target.componentKey);
+        if (!skinSeenFormula.has(component.formulaId)) {
+            skinSeenFormula.add(component.formulaId);
+            formulaGroups.push({ formulaId: component.formulaId, group: target.group });
+        }
+    }
+
+    async function skinLayerDescriptor(layer) {
+        const [desc] = await action.batchPlay([{ _obj: 'get',
+            _target: [{ _ref: 'layer', _id: layer.id }, { _ref: 'document', _id: doc.id }]
+        }], { synchronousExecution: false });
+        return desc || null;
+    }
+    async function skinReadMaskState(layer) {
+        // Set before the read. A throw from the read, or a host side effect during it,
+        // must still restore history on the failure path, which runs only after the read.
+        skinMasksRead = true;
+        const desc = await skinLayerDescriptor(layer);
+        const state = {
+            hasUserMask: Boolean(desc && desc.hasUserMask === true),
+            userMaskLinked: desc ? desc.userMaskLinked : undefined,
+            userMaskEnabled: desc ? desc.userMaskEnabled : undefined,
+            density: layer.layerMaskDensity,
+            feather: layer.layerMaskFeather,
+            bounds: null,
+            bytes: null
+        };
+        if (!state.hasUserMask) return state;
+        const maskObj = await imaging.getLayerMask({ documentID: doc.id, layerID: layer.id, kind: 'user' });
+        if (!maskObj || !maskObj.imageData) {
+            throw new Error('LAYER_MASK_READ_FAILED: Could not read the user mask on "' + layer.name + '" before replacing its pixels. Nothing was changed.');
+        }
+        const sb = maskObj.sourceBounds;
+        state.bounds = sb ? { left: +sb.left, top: +sb.top, right: +sb.right, bottom: +sb.bottom } : null;
+        state.bytes = typeof maskObj.imageData.getData === 'function' ? await maskObj.imageData.getData() : maskObj.imageData.data;
+        if (typeof maskObj.imageData.dispose === 'function') {
+            try { maskObj.imageData.dispose(); } catch (e) {}
+        }
+        if (!state.bytes) throw new Error('LAYER_MASK_READ_FAILED: The user mask on "' + layer.name + '" returned no pixels. Nothing was changed.');
+        return state;
+    }
+    function skinSameMaskState(before, after, name) {
+        if (before.hasUserMask !== after.hasUserMask) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask on "' + name + '" appeared or disappeared while its pixels were replaced');
+        }
+        if (!before.hasUserMask) return;
+        if ((before.userMaskLinked !== false) !== (after.userMaskLinked !== false)) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask link on "' + name + '" was not restored');
+        }
+        if ((before.userMaskEnabled !== false) !== (after.userMaskEnabled !== false)) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask enabled state on "' + name + '" changed');
+        }
+        if (before.density !== after.density || before.feather !== after.feather) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask density or feather on "' + name + '" changed');
+        }
+        const bb = before.bounds, ab = after.bounds;
+        if (!bb || !ab || bb.left !== ab.left || bb.top !== ab.top || bb.right !== ab.right || bb.bottom !== ab.bottom) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask bounds on "' + name + '" changed');
+        }
+        if (!after.bytes || after.bytes.length !== before.bytes.length) {
+            throw new Error('MASK_DATA_MISMATCH: the user mask on "' + name + '" changed length');
+        }
+        for (let i = 0; i < before.bytes.length; i++) {
+            if (before.bytes[i] !== after.bytes[i]) throw new Error('MASK_DATA_MISMATCH: the user mask pixels on "' + name + '" changed');
+        }
+    }
+    async function skinSetUserMaskLinked(layerId, linked) {
+        const result = await action.batchPlay([{
+            _obj: 'set',
+            _target: [{ _ref: 'layer', _id: layerId }],
+            to: { _obj: 'layer', userMaskLinked: linked }
+        }], { synchronousExecution: true });
+        const failed = (result || []).find(item => item && item._obj === 'error');
+        if (failed) throw new Error('MASK_LINK_FAILED: ' + (failed.message || 'could not change userMaskLinked'));
+    }
+
+    const skinMaskBefore = [];
+    for (const target of skinAreolaInPlace) skinMaskBefore.push(await skinReadMaskState(target.layer));
+    // The reads above are allowed to look. They are not allowed to change the document.
+    // This strict check runs before any pixel is replaced, and the catch checks again
+    // after it has restored history.
+    if (!skinOriginalScenePreserved()) {
+        throw new Error('EXISTING_LAYERS_CHANGED: Reading an areola layer mask changed a pre-existing layer');
+    }
+
+    for (let index = 0; index < skinAreolaInPlace.length; index++) {
+        const target = skinAreolaInPlace[index];
+        const before = skinMaskBefore[index];
+        const plane = planes[target.componentKey];
+        if (!plane) throw new Error('MISSING_COMPONENT: component ' + target.componentKey + ' not prepared');
+        const r = plane.item.rect || EXPECT.rect;
+        const layer = target.layer;
+        const layerTimings = {};
+        let lt = clock();
+        const rgba = sixteen ? X.grayToRgba16(plane.gray) : X.grayToRgba8(plane.gray);
+        const options = { width: r.width, height: r.height, components: 4, chunky: true, colorSpace: 'RGB' };
+        if (was.profileType !== 'none') options.colorProfile = was.profileName;
+        if (sixteen) options.fullRange = false;
+        const imgData = await imaging.createImageDataFromBuffer(rgba, options);
+        layerTimings.imageDataMs = Math.round(clock() - lt);
+        // From here a failure must restore pixels and settings. New layer ids are not required.
+        skinTouchExisting = true;
+        const current = layer.bounds;
+        const geometryChanges = !current || +current.left !== r.x || +current.top !== r.y
+            || +current.right !== r.x + r.width || +current.bottom !== r.y + r.height;
+        // Same rectangle: putPixels works while the mask stays linked. A different rectangle
+        // on a linked mask fails with Photoshop error -1 until the link is turned off.
+        // An already unlinked mask is left unlinked. The mask pixels are never rewritten.
+        const unlink = before.hasUserMask && before.userMaskLinked !== false && geometryChanges;
+        if (unlink) await skinSetUserMaskLinked(layer.id, false);
+        try {
+            lt = clock();
+            await imaging.putPixels({
+                documentID: doc.id, layerID: layer.id, imageData: imgData,
+                targetBounds: { left: r.x, top: r.y }, replace: true
+            });
+            layerTimings.putPixelsMs = Math.round(clock() - lt);
+        } finally {
+            imgData.dispose();
+            if (unlink) await skinSetUserMaskLinked(layer.id, true);
+        }
+        const b = layer.bounds;
+        const bounds = b ? { left: +b.left, top: +b.top, right: +b.right, bottom: +b.bottom } : null;
+        if (!bounds || bounds.left !== r.x || bounds.top !== r.y || bounds.right !== r.x + r.width || bounds.bottom !== r.y + r.height) {
+            throw new Error('BOUNDS_MISMATCH: the written layer covers ' + JSON.stringify(bounds) + ' instead of the rect');
+        }
+        const after = await skinReadMaskState(layer);
+        skinSameMaskState(before, after, layer.name);
+        written.push({
+            formulaId: plane.item.formulaId,
+            formulaVersion: plane.item.formulaVersion,
+            componentKey: plane.item.componentKey,
+            core: { name: plane.item.coreName, version: plane.item.coreVersion, sha256: plane.item.coreSha256 },
+            output: plane.item.output,
+            id: layer.id,
+            name: layer.name,
+            bounds,
+            // The person's blend, opacity and fill stay. Report what is on the layer now.
+            blendMode: String(layer.blendMode),
+            opacity: layer.opacity,
+            fillOpacity: layer.fillOpacity,
+            timings: layerTimings
+        });
+    }
+    const skinBoundsIgnored = [];
+    for (const target of skinAreolaInPlace) {
+        if (skinBoundsIgnored.indexOf(target.layer.id) < 0) skinBoundsIgnored.push(target.layer.id);
+        if (skinBoundsIgnored.indexOf(target.group.id) < 0) skinBoundsIgnored.push(target.group.id);
+    }
+    // Parent groups change bounds because their children did. Their names, order and
+    // settings are still checked. Sibling layers keep a strict bounds check.
+    skinBoundsIgnored.push(skinReplaced.id);
+    let skinAncestor = skinReplaced.parent;
+    while (skinAncestor) {
+        if (skinBoundsIgnored.indexOf(skinAncestor.id) < 0) skinBoundsIgnored.push(skinAncestor.id);
+        skinAncestor = skinAncestor.parent;
+    }
+    skinAreolaBoundsIgnored = skinBoundsIgnored;
+`;
+
 module.exports = {
     parseHelperGroup, findReplacement, adoptSeed, applyDefaults, expectation, readyText, appliedText, describe,
-    REPLACE_RESOLVE, REPLACE_MASK, REPLACE_MASK_CHECKS, REPLACE_CARRY, REPLACE_FINISH
+    areolaLayersInPlace,
+    REPLACE_RESOLVE, REPLACE_MASK, REPLACE_MASK_CHECKS, REPLACE_CARRY, REPLACE_FINISH,
+    AREOLA_INPLACE_RESOLVE, AREOLA_INPLACE_PLACEMENT, AREOLA_INPLACE_MASK, AREOLA_INPLACE_APPLY
 };

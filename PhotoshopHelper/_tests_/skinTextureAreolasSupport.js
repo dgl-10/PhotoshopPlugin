@@ -17,10 +17,10 @@ const SKIN_TEXTURE_DIR = path.join(__dirname, '../skin-texture');
  * 2026: "Areola Formula 1/2" in the order of the face formulas (Fable, Gemini); GPT-6 was removed in task28.
  */
 const AREOLA_VARIANTS = Object.freeze([
-    { id: 'areola_fable', label: 'Fable', group: 'Areola Formula 1', visible: false, variant: 'fable_areola_v1', version: '1.0.0',
+    { id: 'areola_fable', label: 'Fable', group: 'Areola Formula 1', visible: true, variant: 'fable_areola_v2', version: '2.0.0',
         fileName: 'fable_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
         outputs: ['areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin'] },
-    { id: 'areola_gemini', label: 'Gemini', group: 'Areola Formula 2', visible: true, variant: 'gemini4_areola_v2', version: '2.0.0',
+    { id: 'areola_gemini', label: 'Gemini', group: 'Areola Formula 2', visible: false, variant: 'gemini4_areola_v2', version: '2.0.0',
         fileName: 'gemini4_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
         outputs: ['areola_gemini_nipple', 'areola_gemini_tubercles', 'areola_gemini_skin'] }
 ]);
