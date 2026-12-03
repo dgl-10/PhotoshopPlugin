@@ -6,8 +6,8 @@
  * before minutes of skin computation are spent.
  *
  * The two variants run one after another, each in its own disposable worker, on the same
- * patch, the rectangle of the painted stencil. The stencil goes to v2 variants as their input;
- * v1 layers are clipped to it in their worker. The general skin cut-out follows the stencil.
+ * patch, the rectangle of the painted stencil. Both receive the stencil as contract section 11
+ * input, and the general skin cut-out follows the stencil.
  */
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
@@ -74,7 +74,7 @@ async function computeAreolas(areola, meta, postProgress = () => {}) {
         Object.assign(files, result.files);
         Object.assign(checksums, result.checksums);
         stats[definition.id] = result.stats;
-        if (definition.areolaInput === 2) stats[definition.id].areolaMask = maskInfo;
+        stats[definition.id].areolaMask = maskInfo;
         cores[definition.id] = result.core;
         memory[definition.id] = result.memory;
         bands[definition.id] = result.bands;

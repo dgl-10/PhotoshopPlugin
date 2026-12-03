@@ -894,12 +894,12 @@ async function applyAndCheck(harness, taskId, jobId, stencil, { moved = true } =
     assert.equal(applied.isError, false, applied.text);
     assert.equal(applied.json.phase, 'applied', applied.text);
     const { structure } = applied.json.apply;
-    // The texture is there: both areola groups with three layers each, Gemini visible and Fable hidden.
+    // The texture is there: both areola groups with three layers each, Fable visible and Gemini hidden.
     const root = fake.findLayerByName(`Areolas [${jobId}] seed 1`);
     assert.ok(root, 'the Areolas group was written');
     const groups = root.layers.filter(layer => layer.kind === 'group');
     assert.deepEqual(groups.map(group => group.name), ['Areola Formula 1', 'Areola Formula 2']);
-    assert.deepEqual(groups.map(group => group.visible), [false, true]);
+    assert.deepEqual(groups.map(group => group.visible), [true, false]);
     assert.ok(groups.every(group => group.layers.length === 3));
     assert.equal(applied.json.apply.layers.length, 6);
     if (moved) {
@@ -1015,7 +1015,7 @@ test('stencil sides: one side painted only blue and the other only yellow, on on
     await applyAndCheck(harness, taskId, jobId, stencil);
 });
 
-test('stencil hints: turn and stick-out reach Gemini only; without hints every record is frontal', () => {
+test('stencil hints: turn and stick-out reach both Gemini and Fable; without hints every record is frontal', () => {
     const painted = decode(PERSON_SIDES.slice(0, 2));
     const check = fields => recipe.checkRequestShape({ recipe: 'areola_v1', rect: RECT, px_per_mm: 4, areola_mask: { layer_id: 4 }, ...(fields ? { fields } : {}) });
     const requests = request => recipe.normalizeForDocument(request, { width: 400, height: 300 }, painted).areola;
@@ -1023,28 +1023,28 @@ test('stencil hints: turn and stick-out reach Gemini only; without hints every r
     const hinted = requests(check({ areolas: [{ turn: [0.7, 0], nippleProtrusionPx: 12 }] }));
     const [geminiRecord] = hinted.requests.areola_gemini.fields.areolas;
     const [fableRecord] = hinted.requests.areola_fable.fields.areolas;
-    assert.deepEqual(geminiRecord.turn, [0.7, 0]);
-    assert.equal(geminiRecord.nippleProtrusionPx, 12);
-    assert.equal(geminiRecord.nippleAxisDeg, 0);
-    assert.equal(fableRecord.turn, undefined);
-    assert.equal(fableRecord.nippleProtrusionPx, undefined);
-    assert.equal(fableRecord.nippleAxisDeg, undefined);
-    // Fable still gets section 10: the oval, the nipple and its radius, which came from the paint.
-    assert.deepEqual(Object.keys(fableRecord).sort(), ['areola', 'nipple', 'nippleRadiusPx']);
-    assert.deepEqual(fableRecord.areola, geminiRecord.areola);
+    for (const record of [geminiRecord, fableRecord]) {
+        assert.deepEqual(record.turn, [0.7, 0]);
+        assert.equal(record.nippleProtrusionPx, 12);
+        assert.equal(record.nippleAxisDeg, 0);
+    }
+    assert.deepEqual(fableRecord, geminiRecord);
     assert.deepEqual(hinted.from[0], { oval: 'stencil', nipple: 'stencil', pose: 'agent' });
 
     const frontal = requests(check());
-    const [plain] = frontal.requests.areola_gemini.fields.areolas;
-    assert.equal(plain.turn, undefined);
-    assert.equal(plain.nippleProtrusionPx, undefined);
-    assert.equal(plain.nippleAxisDeg, undefined);
-    assert.deepEqual(frontal.requests.areola_fable.fields.areolas, [plain]);
+    const [plainGemini] = frontal.requests.areola_gemini.fields.areolas;
+    const [plainFable] = frontal.requests.areola_fable.fields.areolas;
+    for (const plain of [plainGemini, plainFable]) {
+        assert.equal(plain.turn, undefined);
+        assert.equal(plain.nippleProtrusionPx, undefined);
+        assert.equal(plain.nippleAxisDeg, undefined);
+    }
+    assert.deepEqual(plainFable, plainGemini);
     assert.deepEqual(frontal.from[0].pose, 'frontal');
-    assert.deepEqual(frontal.records, [plain]);
+    assert.deepEqual(frontal.records, [plainGemini]);
 });
 
-test('stencil hints: the turn and stick-out are in the job status, and Gemini is the visible group', run, async t => {
+test('stencil hints: the turn and stick-out are in the job status, and Fable is the visible group', run, async t => {
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const stencil = await addStencil(harness.fake, { shapes: PERSON_SIDES.slice(0, 2) });
     const taskId = await harness.startTask();
@@ -1052,7 +1052,7 @@ test('stencil hints: the turn and stick-out are in the job status, and Gemini is
     assert.deepEqual(ready.areolas.records[0].turn, [0.6, 0]);
     assert.equal(ready.areolas.records[0].nippleProtrusionPx, 9);
     assert.deepEqual(ready.areolas.from[0], { oval: 'stencil', nipple: 'stencil', pose: 'agent' });
-    assert.deepEqual(ready.areolas.variants.map(variant => [variant.label, variant.visible]), [['Fable', false], ['Gemini', true]]);
+    assert.deepEqual(ready.areolas.variants.map(variant => [variant.label, variant.visible]), [['Fable', true], ['Gemini', false]]);
     await applyAndCheck(harness, taskId, jobId, stencil);
 });
 
@@ -1072,7 +1072,7 @@ test('stencil move: into "Areolas" for an areola_v1 job, into "Skin" for the def
     assert.equal(skin.layers[0], stencil, 'the stencil is the first child of Skin');
     assert.equal(stencil.visible, false);
     assert.deepEqual(skin.layers.slice(1).map(layer => layer.name), ['Areola Formula 1', 'Areola Formula 2', 'Formula 1', 'Formula 2']);
-    assert.deepEqual(skin.layers.slice(1, 3).map(layer => layer.visible), [false, true]);
+    assert.deepEqual(skin.layers.slice(1, 3).map(layer => layer.visible), [true, false]);
     assert.equal(applied.json.apply.structure.stencil.inGroup, skin.id);
 
     // A body part: the stencil goes into the Chest folder inside the common Skin group.

@@ -119,19 +119,15 @@ function buildAreolaRequests(areolas, document, rect, pxPerMm, params, strength,
     // beyond this patch, including on a tightly cropped nipple-only job.
     const region = { rect: { ...bounds }, boxes: [{ ...bounds }] };
     const requests = {};
-    for (const { id, areolaInput } of Object.values(AREOLA_DEFINITIONS)) {
-        // The whole section 10 input remains the same for v1, including pixel locations and
-        // radius. Contract section 11 fields go only to variants declaring areolaInput: 2.
-        const records = areolas.map(record => areolaInput === 2 ? record : {
-            areola: record.areola, nipple: record.nipple, nippleRadiusPx: record.nippleRadiusPx
-        });
+    for (const { id } of Object.values(AREOLA_DEFINITIONS)) {
+        // Every variant receives full contract section 11 fields (including pose hints).
         requests[id] = {
             width: region.rect.width, height: region.rect.height,
             document: { width: document.width, height: document.height },
             rect: { ...region.rect },
             pxPerMm, seed: params.seed,
             lighting: { azimuthDeg: params.azimuthDeg, elevationDeg: params.elevationDeg },
-            fields: { areolas: records },
+            fields: { areolas },
             params: { strength, ...FIXED_AREOLA_PARAMS }
         };
     }

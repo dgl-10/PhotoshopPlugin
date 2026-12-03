@@ -122,8 +122,8 @@ for (const bits of [8, 16]) {
         assert.equal(stencil.parent, root);
         const groups = root.layers.slice(1);
         assert.deepEqual(groups.map(group => group.name), [...AREOLA_VARIANTS.map(v => v.group), ...FORMULA_GROUP_NAMES]);
-        // Gemini starts visible, Fable hidden (task35).
-        assert.deepEqual(groups.map(group => group.visible), [false, true, true, false]);
+        // Fable starts visible, Gemini hidden.
+        assert.deepEqual(groups.map(group => group.visible), [true, false, true, false]);
         assert.ok(groups.every(group => group.kind === 'group'));
         assert.equal(root.layerSectionExpanded, true, 'outer Skin group stays expanded');
         assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola and skin formula folders start collapsed');
@@ -197,7 +197,7 @@ for (const bits of [8, 16]) {
         assert.equal(structure.subgroups.length, 4);
         assert.equal(structure.cutout.groups.length, 2);
         assert.equal(applied.json.apply.layers.length, 10);
-        assert.match(applied.json.next_step, /"Areola Formula 1" \(hidden\), "Areola Formula 2" \(visible\)/);
+        assert.match(applied.json.next_step, /"Areola Formula 1" \(visible\), "Areola Formula 2" \(hidden\)/);
 
         // The old scene is untouched: the Background is where it was, and nothing else was added at root
         // (the stencil left the root for the new group).
@@ -239,7 +239,7 @@ test('areola_v1: an "Areolas" root with the two areola groups only, no formula g
     assert.equal(stencil.visible, false);
     const groups = root.layers.slice(1);
     assert.deepEqual(groups.map(group => group.name), AREOLA_VARIANTS.map(v => v.group));
-    assert.deepEqual(groups.map(group => group.visible), [false, true]);
+    assert.deepEqual(groups.map(group => group.visible), [true, false]);
     assert.equal(root.layerSectionExpanded, true, 'outer Areolas group stays expanded');
     assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola folders start collapsed');
     for (const name of FORMULA_GROUP_NAMES) assert.equal(fake.findLayerByName(name), null, `${name} must not exist`);
@@ -393,7 +393,7 @@ test('a different areola binary is refused by its SHA-256, and no other variant 
     assert.match(refused.json.error.message, /Fable/);
     assert.match(refused.json.error.message, /fable_areola\.wasm/);
     assert.match(refused.json.error.message, /SHA-256/i);
-    assert.match(refused.json.error.message, /ab076519d68e83631322db439fefce090701aa95785bf784e8625fb9d372a864/, 'the pinned hash is named');
+    assert.match(refused.json.error.message, /acb16f9f2d8d8e5e86f40fb258f6d3f94dcb25110d15681777e7b7033e8a61c4/, 'the pinned hash is named');
     assert.equal(fake.state.scripts.length, 0);
     assert.equal(fake.doc.layers.length, 2, 'the Background and the stencil, nothing else');
 });

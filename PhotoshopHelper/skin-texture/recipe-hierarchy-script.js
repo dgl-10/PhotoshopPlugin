@@ -12,7 +12,9 @@ const CREATE_HIERARCHY = `
     const rootAnchor = doc.layers.length ? doc.layers[0] : null;
     // task31: a body part folder goes inside the common Skin group, either the one checked by
     // FIND_SKIN_GROUP (skin_group_id) or a new root group created here without a mask.
-    let partParent = null;
+    // partParent, skinGroup and formulaGroups are declared by the apply script so the
+    // areola in-place branch can fill the same variables. This branch only assigns them.
+    partParent = null;
     if (EXPECT.part) {
         partParent = skinTargetGroup;
         if (!partParent) {
@@ -29,7 +31,7 @@ const CREATE_HIERARCHY = `
     // task20: an areola-only job names its outer group "Areolas"; every other job keeps "Skin".
     // task31: a part folder is named by the body part. The masked group is skinGroup either way.
     // Its name ends with the job marker and the seed (" seed 48213"), so the pattern can be redone.
-    const skinGroup = await doc.createLayerGroup({ name: (EXPECT.part ? EXPECT.part.folderName : (EXPECT.rootName || 'Skin')) + ' ' + EXPECT.marker + (EXPECT.seedLabel || '') });
+    skinGroup = await doc.createLayerGroup({ name: (EXPECT.part ? EXPECT.part.folderName : (EXPECT.rootName || 'Skin')) + ' ' + EXPECT.marker + (EXPECT.seedLabel || '') });
     created.push(skinGroup.id);
     if (partParent) {
         await skinGroup.move(partParent, C.ElementPlacement.PLACEINSIDE);
@@ -48,7 +50,7 @@ const CREATE_HIERARCHY = `
     // Inserting inside a group puts the new child first. Build bottom to top while
     // retaining the public descriptors in the Layers panel's top-to-bottom order.
     const formulaIds = Array.from(new Set(EXPECT.components.map(item => item.formulaId)));
-    const formulaGroups = [];
+    formulaGroups = [];
     for (const formulaId of formulaIds.slice().reverse()) {
         const components = EXPECT.components.filter(item => item.formulaId === formulaId);
         const group = await doc.createLayerGroup({ name: components[0].formulaName });

@@ -143,6 +143,11 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
     assert.ok('mask_source' in apply.inputSchema.properties, 'mask_source is in apply schema');
     assert.match(apply.description, /For areola_v1, .*job_id.* without a group mask/);
     assert.match(apply.description, /stencil layer goes hidden into the new group/);
+    assert.match(apply.description, /When the stencil already lay in a Skin group or a body-part folder, a new job replaces that group in place/);
+    assert.match(apply.description, /updates the pixels of the existing Nipple, Areola Tubercles and Areola Skin layers/);
+    assert.match(apply.description, /Those layer IDs stay, the groups are not moved or deleted/);
+    const statusTool = tools.find(t => t.name === 'ps_skin_texture_status');
+    assert.match(statusTool.description, /replaces\.in_place and replaces\.layers_kept/);
     assert.deepEqual(apply.inputSchema.required, ['task_id', 'job_id'], 'mask_source is not unconditionally required for repeats');
 });
 
@@ -256,7 +261,7 @@ test('ALLOW_AGENT_FORMULA_COMPARISON defaults to false and switches comparison g
     assert.match(startDesc, /do not toggle formula groups, compare variants, or choose between them yourself/);
     assert.doesNotMatch(startDesc, /Compare formulas by showing exactly one formula group/);
     assert.match(applyDesc, /Leave Formula 1 visible and Formula 2 hidden as created/);
-    assert.match(applyDesc, /"Areola Formula 2" starts visible/);
+    assert.match(applyDesc, /"Areola Formula 1" starts visible/);
     assert.doesNotMatch(applyDesc, /for frontal jobs without a stencil/);
     assert.match(applyDesc, /Leave both areola groups at their initial visibility/);
     assert.doesNotMatch(applyDesc, /Compare areola variants by showing exactly one areola group/);
@@ -266,8 +271,8 @@ test('ALLOW_AGENT_FORMULA_COMPARISON defaults to false and switches comparison g
     assert.match(postApplyComparisonGuidance(), /do not toggle, compare, or choose between formula variants yourself/);
     const skinAndAreolaJob = { request: { layout: { skin: true, areolas: true, cutout: true } } };
     const areolaOnlyJob = { request: { layout: { skin: false, areolas: true, cutout: false } } };
-    assert.match(appliedText(skinAndAreolaJob), /Leave "Areola Formula 2" visible and the other areola group hidden; do not toggle or compare areola variants yourself/);
-    assert.match(appliedText(skinAndAreolaJob), /"Areola Formula 1" \(hidden\), "Areola Formula 2" \(visible\)/);
+    assert.match(appliedText(skinAndAreolaJob), /Leave "Areola Formula 1" visible and the other areola group hidden; do not toggle or compare areola variants yourself/);
+    assert.match(appliedText(skinAndAreolaJob), /"Areola Formula 1" \(visible\), "Areola Formula 2" \(hidden\)/);
     assert.match(appliedText(skinAndAreolaJob), /Leave Formula 1 visible and Formula 2 hidden; do not toggle or compare formula variants yourself/);
     assert.match(appliedText(areolaOnlyJob), /Do not switch variants or tune opacity yourself unless the person explicitly asked/);
 

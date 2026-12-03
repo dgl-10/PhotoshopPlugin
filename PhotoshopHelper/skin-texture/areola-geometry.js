@@ -4,26 +4,18 @@
  * Geometry of the areolas in a skin texture job (task20). Pure functions, no host dependencies,
  * so the same code is used by request validation, by the compute worker and by the tests.
  *
- * Contract section 10 (SkinBench variants/CONTRACT.md): an areola record describes the document,
+ * Contract section 11 (SkinBench variants/CONTRACT.md): an areola record describes the document,
  * not the patch. Its outline is an ellipse with centre, two half-axes and the turn of the first
- * half-axis from the x axis towards y (y points down). A variant promises that outside its
- * transition band (outline scaled by outerScale) every byte of every layer is exactly 128 and that
- * a part of a document equals the same place of the whole. Helper computes the variants only on
- * the rectangle of the painted stencil (task35) and verifies afterwards that each variant kept its
- * promise there, instead of trusting it.
+ * half-axis from the x axis towards y (y points down), plus side-view pose fields (turn,
+ * nippleProtrusionPx, nippleAxisDeg). Variants receive the painted blue/yellow stencil on its
+ * bounding rectangle and promise that outside the painted stencil every byte of every layer is
+ * exactly 128; Helper verifies that promise afterwards instead of trusting it.
  *
  * Coordinates: pixel (x, y) covers [x, x + 1) x [y, y + 1); its centre is (x + 0.5, y + 0.5).
  */
 
 /** At most this many areolas per request: the tool contract accepts one or two records. */
 const MAX_AREOLAS = 2;
-
-/**
- * Largest outer band scale accepted from a variant. Every current variant reports outerScale near
- * 1.04-1.07; a reported outerScale above this value is refused after the computation (see
- * checkTransitions).
- */
-const AREOLA_BOX_SCALE = 1.5;
 
 /** Default nipple radius as a share of the long half-axis (the Fable variant's own default). */
 const DEFAULT_NIPPLE_SHARE = 0.3;
@@ -133,24 +125,6 @@ function normalizeAreolas(raw) {
 }
 
 /**
- * Elliptic radius of a point: the scale of the outline that passes through it (1 on the outline).
- *
- * @param {object} record - Canonical areola record.
- * @param {number} px - Document x.
- * @param {number} py - Document y.
- * @returns {number}
- */
-function outlineScaleAt(record, px, py) {
-    const { center, radii, angleDeg } = record.areola;
-    const t = angleDeg * Math.PI / 180;
-    const c = Math.cos(t), s = Math.sin(t);
-    const dx = px - center[0], dy = py - center[1];
-    const u = (dx * c + dy * s) / radii[0];
-    const v = (-dx * s + dy * c) / radii[1];
-    return Math.sqrt(u * u + v * v);
-}
-
-/**
  * Check one variant's reported transition bands before anything is built from them.
  *
  * @param {*} transitions - Per areola, { innerScale, outerScale } as the variant reported them.
@@ -167,37 +141,11 @@ function checkTransitions(transitions, count, who) {
         if (!isFiniteNumber(inner) || !isFiniteNumber(outer) || inner <= 0 || outer <= inner) {
             throw new Error(`${who}: areola ${index} reported an invalid transition band ${JSON.stringify(item)}.`);
         }
-        if (outer > AREOLA_BOX_SCALE - 0.05) {
-            throw new Error(`${who}: areola ${index} reports outerScale ${outer}, above the ${AREOLA_BOX_SCALE} Helper accepts. Nothing was written.`);
-        }
         return { innerScale: inner, outerScale: outer };
     });
 }
 
-/**
- * Verify the contract promise "outside the transition band every byte is 128" on the computed
- * sub-rectangle. A pixel counts as outside when its centre lies beyond outerScale by more than
- * one pixel along the shorter half-axis, which absorbs the variants' anti-aliasing of the edge.
- *
- * @returns {null|string} null when kept, otherwise a description of the first violation.
- */
-function findNeutralViolation(gray, rect, areolas, transitions) {
-    for (let y = 0; y < rect.height; y++) {
-        for (let x = 0; x < rect.width; x++) {
-            const value = gray[y * rect.width + x];
-            if (value === 128) continue;
-            const px = rect.x + x + 0.5, py = rect.y + y + 0.5;
-            const inside = areolas.some((record, k) => {
-                const slack = 1 / Math.min(record.areola.radii[0], record.areola.radii[1]);
-                return outlineScaleAt(record, px, py) <= transitions[k].outerScale + slack;
-            });
-            if (!inside) return `byte ${value} at document pixel ${rect.x + x},${rect.y + y}, outside every transition band`;
-        }
-    }
-    return null;
-}
-
 module.exports = {
-    MAX_AREOLAS, AREOLA_BOX_SCALE, DEFAULT_NIPPLE_SHARE, AreolaGeometryError,
-    normalizeAreolas, hasSideProjection, outlineScaleAt, checkTransitions, findNeutralViolation
+    MAX_AREOLAS, DEFAULT_NIPPLE_SHARE, AreolaGeometryError,
+    normalizeAreolas, hasSideProjection, checkTransitions
 };

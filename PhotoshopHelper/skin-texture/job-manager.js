@@ -1185,15 +1185,28 @@ function createSkinTextureJobs({
                 // task35: the group a redo would replace is gone or its mask cannot be reused; apply again with mask_source.
                 'REPLACED_GROUP_MISSING',
                 'REPLACED_GROUP_NO_MASK',
-                'REPLACED_GROUP_MASK_OFF'
+                'REPLACED_GROUP_MASK_OFF',
+                // An areola redo refused a mask source or a different parent before writing.
+                'AREOLA_MASK_UNCHANGED',
+                'AREOLA_STAYS_PUT'
             ].includes(r.code);
             return { state: 'not_applied', retryable, code: r.code || 'WRITE_REFUSED', message };
         }
         if (r.changed === 'rolled_back') {
+            const how = r.restoredExisting
+                ? 'The pixels and settings this write had changed were restored, so the document content is as before'
+                : 'The layers this write had created were deleted again, so the document content is as before';
             return { state: 'not_applied', retryable: false, code: r.code || 'WRITE_FAILED',
-                message: `${message}. The layers this write had created were deleted again, so the document `
-                    + `content is as before; the History panel may still show an empty step "Agent: ${job.apply.historyName}".`,
+                message: `${message}. ${how}; the History panel may still show an empty step "Agent: ${job.apply.historyName}".`,
                 rolledBack: r.rolledBack || [] };
+        }
+        // No new layer was created. The unknown part is the pixels of layers that
+        // already existed: history did not put them back, and the scene snapshot
+        // cannot see pixel bytes. Say that, instead of an empty list of new layers.
+        if (r.changed === 'partial' && (!Array.isArray(r.createdLayerIds) || r.createdLayerIds.length === 0)) {
+            return { state: 'unknown', code: r.code || 'WRITE_FAILED',
+                message: `${message}. History did not restore the existing layers this write had already changed, so their pixels may still be the new ones.`,
+                leftover: r.leftover || [] };
         }
         return { state: 'unknown', code: r.code || 'WRITE_FAILED',
             message: `${message}. Some layers of this write may remain: ${JSON.stringify(r.leftover || [])}.`,
