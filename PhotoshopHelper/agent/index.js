@@ -68,7 +68,8 @@ function createAgentService({
     helperVersion,
     logger = console,
     trackUsage = () => {},
-    skinTexture = {}
+    skinTexture = {},
+    skinTextureNotice = null
 }) {
     const tasks = createTaskSession();
     // Bound to the task registry: a task that ends takes its unwritten textures with it.
@@ -149,7 +150,8 @@ function createAgentService({
         journal,
         progress,
         trackUsage,
-        skinTextureJobs
+        skinTextureJobs,
+        skinTextureNotice
     });
 
     /**
@@ -281,6 +283,7 @@ function createAgentService({
      * @returns {Promise<void>}
      */
     function dispose() {
+        if (typeof tools.dispose === 'function') tools.dispose();
         return skinTextureJobs ? skinTextureJobs.dispose() : Promise.resolve();
     }
 

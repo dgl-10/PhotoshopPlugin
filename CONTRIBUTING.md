@@ -4,7 +4,7 @@ Thank you for helping improve the Photoshop workflow bridge. Contributions are w
 
 ## License
 
-This is a source-available project distributed under CC BY-NC-SA 4.0. By submitting a contribution, you agree that it may be distributed under the repository's existing license. Do not submit code or assets that you do not have permission to redistribute.
+Source code and documentation are source-available under CC BY-NC-SA 4.0 ([LICENSE](LICENSE)), except the four compiled WebAssembly modules in `PhotoshopHelper/skin-texture/*.wasm`, which are closed-source proprietary binaries governed by [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt). By submitting a contribution, you agree that it may be distributed under the repository's existing license. Do not submit code or assets that you do not have permission to redistribute, and do not submit modified `.wasm` binaries in pull requests (keeping unmodified `.wasm` files in a local clone or GitHub fork for building and testing this project is permitted).
 
 ## Getting started
 
@@ -20,6 +20,7 @@ The main components are:
 - `PhotoshopHelper/webhelper/` for the local generation interface;
 - `PhotoshopHelper/providers*.json` for provider-driven API behavior;
 - `PhotoshopHelper/agent/` and `mcp-server.js` for the MCP server, the agent's tools, the AI Assist window, and the CLI integration;
+- `PhotoshopHelper/skin-texture/` for the procedural skin & areola micro-texture workers, Wasm runtime, and pinned `.wasm` modules;
 - `PhotoshopHelper/knowledge-base/` for the rules and articles handed to the agent.
 
 ## Provider contributions

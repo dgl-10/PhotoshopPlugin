@@ -3,9 +3,9 @@
 /**
  * Public metadata for the two nipple and areola micro-relief variants (task20; the GPT-6 variant was removed in task28).
  *
- * The binaries are private local assets, exactly like the skin formulas: they are not kept in
- * git and not packed into the installer. This module contains no formula mathematics, only the
- * pins and the presentation the Photoshop write has to reproduce:
+ * The compiled .wasm binaries ship in this repository and the installer under
+ * LICENSE-SKIN-TEXTURE.txt while formula source code remains private. This module contains no
+ * formula mathematics, only the pins and the presentation the Photoshop write has to reproduce:
  * - which SkinBench variant, version and SHA-256 each Photoshop group is computed by;
  * - the variant's own layer ids, names, blend mode and opacity (contract section 10), top first.
  *

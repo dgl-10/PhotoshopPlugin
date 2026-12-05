@@ -93,4 +93,54 @@ While WebHelper is designed as a local service, it is common to access it remote
   its registration writes the token value itself into `~/.gemini/config/mcp_config.json`;
   other agents may do the same, depending on how they store MCP headers.
 
+## Procedural skin texture modules (WebAssembly)
+
+The experimental procedural skin and areola micro-texture feature uses four compiled WebAssembly modules stored in `PhotoshopHelper/skin-texture/`. Their formula source code is proprietary and closed, while the compiled binaries are published in this repository and shipped unpacked inside the installer (`resources/app.asar.unpacked/skin-texture/`) under [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt), which explicitly authorizes independent security and privacy inspection.
+
+### Isolation model
+
+- **Zero host imports:** Every `.wasm` module declares `0` WebAssembly imports and is instantiated with an empty import object (`{}`). It has no access to network APIs, the filesystem, clocks, environment variables, Electron, or Node.js.
+- **Pinned integrity:** `PhotoshopHelper/skin-texture/variant-runtime.js` verifies the SHA-256 digest of each `.wasm` file against the pinned hash before compiling it, rejects any module with non-zero `WebAssembly.Module.imports(module)`, and verifies required exports before execution.
+- **Disposable worker lifecycle:** Each formula computation runs sequentially inside a short-lived Node `worker_threads` worker (`formula-worker.js` / `areola-worker.js`) that terminates as soon as the grayscale buffers are encoded, releasing Wasm linear memory. Job computations are capped at 10 minutes and 4096 × 4096 pixels (16 MP).
+
+### Pinned WebAssembly binaries
+
+| Role | File | Version | SHA-256 | Imports |
+|---|---|---|---|---|
+| Skin Formula 1 (`fable_flecks_v2`) | `fable_flecks2.wasm` | 2.0.0 | `1c62615bfd94decceabd025561c4967645e05905f8ff12b0b36bb1cba17d12ad` | 0 |
+| Skin Formula 2 (`gemini4_stratum_v2`) | `gemini4_stratum_v2.wasm` | 2.0.0 | `819d5cb9c8f6ae3ab1084d21762c7101188063007446764ed9372f1ef6eb5899` | 0 |
+| Areola Formula 1 (`fable_areola_v2`) | `fable_areola.wasm` | 2.0.0 | `acb16f9f2d8d8e5e86f40fb258f6d3f94dcb25110d15681777e7b7033e8a61c4` | 0 |
+| Areola Formula 2 (`gemini4_areola_v2`) | `gemini4_areola.wasm` | 2.0.0 | `8ca0fd9f6459e30b7bb43f7dd9391f397fa7a925a18728f1ed9d306101cda46a` | 0 |
+
+### Independent verification
+
+1. **Verify SHA-256 and zero WebAssembly imports** (from the repository root, or point `DIR` at an installed copy's `resources/app.asar.unpacked/skin-texture`):
+
+   ```bash
+   node -e '
+     const fs = require("fs"), c = require("crypto"), p = require("path");
+     const dir = process.env.DIR || "PhotoshopHelper/skin-texture";
+     for (const f of ["fable_flecks2.wasm","gemini4_stratum_v2.wasm","fable_areola.wasm","gemini4_areola.wasm"]) {
+       const b = fs.readFileSync(p.join(dir, f));
+       const sha = c.createHash("sha256").update(b).digest("hex");
+       const imp = WebAssembly.Module.imports(new WebAssembly.Module(b));
+       console.log(f, "sha256=" + sha, "imports=" + imp.length);
+     }
+   '
+   ```
+
+2. **Optional structural inspection with WABT** (`wasm-objdump -x <file.wasm>`) confirms there is no `Import` section and shows only exported linear memory and SkinBench ABI functions.
+3. **Verify release provenance and immutability** for downloaded GitHub Release installers:
+
+   ```bash
+   gh attestation verify PhotoshopHelper-Setup-<version>.exe -R dgl-10/PhotoshopPlugin
+   gh release verify-asset v<version> PhotoshopHelper-Setup-<version>.exe -R dgl-10/PhotoshopPlugin
+   ```
+
+### Honest scope limits
+
+- **What can be proven from the public repository and release:** Each `.wasm` binary matches its pinned SHA-256, declares zero host imports (so the Wasm module itself cannot initiate network or filesystem I/O), and GitHub artifact attestations bind the published installer to the exact repository commit and workflow run that built it.
+- **What cannot be proven without formula source code:** The internal texture-generation mathematics are compiled and closed-source, so inspection proves isolation and absence of I/O capabilities rather than source-level readability of the formulas.
+- **Host application boundary:** PhotoshopHelper itself runs as a normal local Node.js / Electron process with the user's permissions; its host code is source-available in this repository for direct inspection.
+
 Reports are reviewed on a best-effort basis. Please allow time for verification before publishing details.

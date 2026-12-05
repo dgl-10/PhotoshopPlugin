@@ -10,7 +10,7 @@
 - **Pro Drag & Drop:** Drag a single file or a group of files from Photoshop directly into a browser or file explorer.
 - **WebHelper UI:** A local SPA (`http://localhost:18345/webhelper`) for working with neural networks (Grok, FLUX, Seedream, Civitai).
 - **CLI Generation:** Native image generation through an AI CLI already installed and signed in on the machine (OpenAI Codex, SpaceXAI Grok, Google Antigravity), on the person's own subscription and without an image API key. Configured in **AI Agents & CLI Settings...** in the tray menu.
-- **AI Agent for Photoshop (MCP):** An MCP server at `http://127.0.0.1:18345/mcp` that lets the AI agent the person already uses read and change the open Photoshop document and generate images through the configured providers. Any agent application on this computer that supports MCP servers works — a terminal CLI, a desktop app, or an IDE extension (Claude Code, Codex, Grok, Antigravity, and others).
+- **AI Agent for Photoshop (MCP):** An MCP server at `http://127.0.0.1:18345/mcp` that lets the AI agent the person already uses read and change the open Photoshop document, apply experimental local procedural skin and areola micro-texture (`ps_skin_texture_*`), and generate images through the configured providers. Any agent application on this computer that supports MCP servers works — a terminal CLI, a desktop app, or an IDE extension (Claude Code, Codex, Grok, Antigravity, and others).
 
 ---
 
@@ -106,7 +106,7 @@ WebHelper works from its own page without any setup.
 - See [Local_Generation_API.md](Local_Generation_API.md) for the complete request schema, polling flow, authentication, and examples.
 
 ### 🤖 AI Agent (MCP)
-- 🔑 `POST /mcp` — MCP server (Streamable HTTP, JSON-RPC 2.0) for AI agents. Publishes the document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge base tools (`ps_kb_`), and the generation tools (`gen_`). Registered in an agent under the name `photoshop-helper`.
+- 🔑 `POST /mcp` — MCP server (Streamable HTTP, JSON-RPC 2.0) for AI agents. Publishes the document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge base tools (`ps_kb_`), the experimental procedural skin micro-texture tools (`ps_skin_texture_*`), and the generation tools (`gen_`). Registered in an agent under the name `photoshop-helper`.
 - 🔌 `GET /api/agent/state` — Connection and task state shown by the plugin's FromPS / ToPS AI line.
 - 🔌 `POST /api/agent/stop` — Close the active agent task.
 - 🔌 `GET /api/agent/mcp-setup` — Registration commands for Claude Code, Codex, Grok, and Antigravity, plus a text any agent can follow to register the server itself.
@@ -129,6 +129,7 @@ PhotoshopHelper/
 │   ├── task-session.js               # Document-bound task session coordinator and timeout tracking
 │   ├── mcp-setup.js                  # MCP registration commands and setup text for agents
 │   ├── mcp-tools.js                  # Core Photoshop document MCP tools (ps_* commands)
+│   ├── skin-texture-tools.js         # MCP tools for experimental skin & areola micro-texture (ps_skin_texture_*)
 │   ├── combine-tools.js              # Aggregates document (ps_*) and generation (gen_*) tool layers
 │   ├── gen-tools.js                  # MCP tools for image generation (gen_* commands)
 │   ├── journal.js                    # Diagnostic logger for MCP tool calls and results
@@ -157,6 +158,7 @@ PhotoshopHelper/
 ├── knowledge-base/                   # Author knowledge base for the agent (downloaded by installed Helpers from main)
 │   ├── rules.md                      # Rules handed to the agent at ps_start_task
 │   └── articles/                     # One verified recipe per article
+├── skin-texture/                     # Procedural skin & areola micro-texture (workers, Wasm runtime, pinned *.wasm binaries)
 ├── setup/                            # Initial configuration and setup wizard
 │   ├── config-paths.js               # Logic for locating configuration files
 │   ├── first-run-wizard.html         # First run configuration UI
@@ -233,6 +235,7 @@ PhotoshopHelper/
   **AI Agent for Photoshop → Check for Knowledge Base Updates**), like the provider catalog.
   Articles and marks written by agents are kept separately in `knowledge-base.user` in the
   data folder and are never uploaded. Development runs read the project folder directly.
+- **Skin Texture Engine (Experimental):** `skin-texture/` runs four pinned, zero-import WebAssembly modules (`fable_flecks2.wasm`, `gemini4_stratum_v2.wasm`, `fable_areola.wasm`, `gemini4_areola.wasm`) sequentially inside disposable Node `worker_threads` workers unpacked via Electron `asarUnpack` (`resources/app.asar.unpacked/skin-texture/`). SHA-256 digests and zero host imports are enforced at load time; exchange files (`skin-texture-v1-*.sktx` and `skin-areola-read-*.bin`) live only in the plugin's local `PluginData` directory during an operation, and stale leftovers are swept on startup. See [SECURITY.md](../SECURITY.md#procedural-skin-texture-modules-webassembly) for verification commands.
 
 ---
 
@@ -259,4 +262,4 @@ Settings dialog as a one-time manual fallback.
 
 ## 📝 License
 
-This project is licensed under the CC BY-NC-SA 4.0 License.
+Source code and documentation are licensed under CC BY-NC-SA 4.0 ([../LICENSE](../LICENSE)), except the four compiled WebAssembly modules in `skin-texture/*.wasm`, which are governed by [../LICENSE-SKIN-TEXTURE.txt](../LICENSE-SKIN-TEXTURE.txt).

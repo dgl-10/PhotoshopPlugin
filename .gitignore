@@ -17,6 +17,3 @@ _agent_positioning/
 
 # Keep local Playwright screenshots and browser logs out of version control.
 .playwright-mcp/
-
-# WebAssembly cores are built in a private repository and are never committed here
-*.wasm

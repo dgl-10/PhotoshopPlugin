@@ -171,6 +171,7 @@ https://github.com/user-attachments/assets/4891579d-1a0f-4fa3-847f-225eda7ca1b4
 - 🗂️ **Your layers stay yours** — it works by rules written for Photoshop: tone and color on adjustment layers, original layers left intact. Every action is a separate named step in History, undone the usual way.
 - 📚 **It knows Photoshop's quirks** — a built-in knowledge base of verified recipes covers the commands AI models usually get wrong, and it updates by itself.
 - 🎯 **It can run the bridge for you** — the agent can press **Capture** and **Place Back** and generate through the providers configured in WebHelper.
+- 🧬 **Procedural skin micro-texture (experimental)** — asks the agent to add local, editable skin and areola micro-texture layers (with two formula variants side by side so you can compare and adjust opacity yourself). This feature is experimental and has been tested mostly on images of young light-skinned women; images featuring other skin tones, age groups, or men have not been tested yet, so results there may be weaker.
 - 🔌 **You hold the switch** — the agent reaches Photoshop only while **FromPS / ToPS AI…** is turned on in the panel menu, and the switch turns itself off after an hour without tasks.
 
 > [!NOTE]
@@ -186,7 +187,7 @@ Browser drag-and-drop workflows do not require API keys. API keys are only neede
 
 To make the workflow work, the plugin/helper needs access to the local file system, clipboard, localhost communication, and network/API requests for the providers or browser tools you choose.
 
-With CLI generation, PhotoshopHelper starts the CLI you installed, and the CLI sends the prompt and images to its vendor under your own account. With the AI agent, the agent's vendor receives whatever the agent reads — the document's structure, layer settings, and images of the canvas — and the agent can reach Photoshop only while **FromPS / ToPS AI…** is turned on in the panel. See [PRIVACY.md](PRIVACY.md) for details.
+With CLI generation, PhotoshopHelper starts the CLI you installed, and the CLI sends the prompt and images to its vendor under your own account. With the AI agent, the agent's vendor receives whatever the agent reads — the document's structure, layer settings, and images of the canvas — and the agent can reach Photoshop only while **FromPS / ToPS AI…** is turned on in the panel. Procedural skin texture calculation runs completely locally on your machine with zero network access — see [SECURITY.md](SECURITY.md) for how anyone can verify the compiled formula modules independently, and [PRIVACY.md](PRIVACY.md) for full privacy details.
 
 The plugin and Helper authenticate to each other with a token that PhotoshopHelper generates and delivers automatically — no setup step is required. See [SECURITY.md](SECURITY.md) for the full local access model.
 
@@ -258,10 +259,10 @@ If you use the browser drag-and-drop, the images go to whatever website you drop
 Yes. The app is free to use and the core workflow is not locked behind a payment. If you use it heavily, it may occasionally show a dismissible support reminder. A supporter key simply snoozes those reminders for a long time.
 
 **5. Is this open-source?**
-No. FromPS / ToPS is source-available for transparency and for personal/non-commercial use, but it is distributed under a NonCommercial license (CC BY-NC-SA 4.0).
+No. FromPS / ToPS is source-available for transparency under a NonCommercial license ([CC BY-NC-SA 4.0](LICENSE)), except for the four compiled skin-texture formula modules (`PhotoshopHelper/skin-texture/*.wasm`), whose source code stays private and which are licensed separately under [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt). The binary license lets you use them for free inside FromPS / ToPS (including for commercial client retouching) and explicitly allows independent security verification.
 
 **6. Can I use the *generated images* for commercial client work?**
-FromPS / ToPS does not claim rights over your outputs. Usage rights for generated or processed images depend on your rights to the input material and on the terms of the AI tool or API provider you used. The NonCommercial license restricts selling, monetizing, or commercially redistributing the *FromPS / ToPS software code itself*.
+Yes. FromPS / ToPS does not claim rights over your outputs — including images textured with the procedural skin modules. Usage rights for generated or processed images depend on your rights to the input material and on the terms of any AI tool or API provider you used. The software licenses restrict selling, monetizing, extracting, or commercially redistributing the *FromPS / ToPS software and formula modules themselves*, not your artwork or client retouching work.
 
 **7. Do I need to configure anything for the plugin to talk to PhotoshopHelper?**
 No. PhotoshopHelper pairs itself with the plugin automatically on startup. If the panel ever reports that the Helper is "not paired," copy the token from the tray menu (Access Tokens) into the plugin's Settings dialog as a one-time fallback.
@@ -282,19 +283,13 @@ Only if you connect one yourself and turn on **FromPS / ToPS AI…** in the pane
 
 ## 📜 License
 
-This project is source-available and free for personal and non-commercial use. It is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License](http://creativecommons.org/licenses/by-nc-sa/4.0/). 
+This project uses two licenses by component:
 
-You are free to:
-* **Share** — copy and redistribute the material in any medium or format
-* **Adapt** — remix, transform, and build upon the material
-
-Under the following terms:
-* **Attribution (BY)** — You must give appropriate credit, provide a link to the license, and indicate if changes were made.
-* **NonCommercial (NC)** — You may not use the material for commercial purposes (including selling the plugin, monetizing the code, or offering it as a paid service). 
-* **ShareAlike (SA)** — If you remix, transform, or build upon the material, you must distribute your contributions under the same license as the original.
+- **Plugin, Helper, and documentation** (`LICENSE`): source-available under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License](http://creativecommons.org/licenses/by-nc-sa/4.0/). You may use the unmodified software for personal or paid commercial creative work, and you are free to **Share** and **Adapt** the source code for non-commercial purposes under Attribution (BY), NonCommercial (NC), and ShareAlike (SA) terms. You may not sell, monetize, or commercially redistribute the software code or offer it as a paid service.
+- **Compiled skin-texture formula modules** (`PhotoshopHelper/skin-texture/*.wasm`, governed by [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt)): closed-source proprietary binaries, excluded from CC BY-NC-SA 4.0. Free to use inside FromPS / ToPS for personal and commercial retouching, with explicit permission to inspect their security and zero-import sandboxing, and no standalone extraction, modification, or redistribution outside FromPS / ToPS.
 
 **Note on Commercial Usage of Output:** 
-FromPS / ToPS does not claim rights over your outputs. The NonCommercial restriction applies to the *software code*, not to your image files. Usage rights for generated or processed images depend on your rights to the input material and on the terms of the AI tool or API provider you used.
+FromPS / ToPS does not claim rights over your outputs (including skin-textured layers and PSDs). The software restrictions apply to the *software code and binary modules*, not to your image files or client retouching work. Usage rights for AI-generated images depend on your rights to the input material and on the terms of the AI tool or API provider you used.
 
 ---
 

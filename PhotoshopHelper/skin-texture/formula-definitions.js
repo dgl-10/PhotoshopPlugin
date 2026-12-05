@@ -2,7 +2,9 @@
 
 /**
  * Public recipe metadata for the second generation of skin formulas.
- * The binaries remain private local assets; this module contains no formula mathematics.
+ * The compiled .wasm binaries ship in this repository and the installer under
+ * LICENSE-SKIN-TEXTURE.txt while formula source code remains private; this module
+ * contains no formula mathematics.
  * Component order is the Photoshop panel order, from top to bottom, and sourceLayerId
  * connects each product component to the unchanged SkinBench ABI response.
  */

@@ -31,7 +31,7 @@ Use the [bug report form](https://github.com/dgl-10/PhotoshopPlugin/issues/new?t
 
 - operating system and architecture;
 - Photoshop, plugin, and PhotoshopHelper versions;
-- the affected workflow: Capture, Save, Copy/Paste, Drag Out, Send to WebHelper, API generation, CLI generation, AI agent, or Place Back;
+- the affected workflow: Capture, Save, Copy/Paste, Drag Out, Send to WebHelper, API generation, CLI generation, AI agent, Skin micro-texture (experimental), or Place Back;
 - exact reproduction steps;
 - a redacted error message or log excerpt;
 - provider and model name when the problem is API-specific;

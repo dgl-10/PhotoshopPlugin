@@ -1,6 +1,6 @@
 # Privacy
 
-Last updated: 2026-10-09
+Last updated: 2026-12-04
 
 FromPS / ToPS is primarily a local workflow bridge. This document explains what data is handled by the Photoshop plugin, PhotoshopHelper, and the AI tools the user connects to them.
 
@@ -30,6 +30,14 @@ PhotoshopHelper does not relay or store the conversation. It keeps:
 - captures the agent asks to save as files, under `ps_webhelper_tasks\_Agent_Captures` in the system temporary directory;
 - articles and "helped" / "failed" marks written by agents, in `knowledge-base.user` in the application data folder. An article records the name of the agent client that wrote it. These files are not uploaded anywhere;
 - optionally, a journal of MCP calls (tool name, shortened arguments, and a short result; no images) in `agent-journal` in the application data folder, keeping the last 20 tasks. It is off by default in installed builds.
+
+## Skin micro-texture (experimental)
+
+Procedural skin and areola micro-texture runs 100% locally on your computer inside zero-import WebAssembly modules (`PhotoshopHelper/skin-texture/*.wasm`). No pixels, masks, or document data are sent by those modules to any project server or third-party service.
+
+- During a texture job, PhotoshopHelper and the Photoshop plugin exchange temporary layer/stencil files (`skin-texture-v1-*.sktx` and `skin-areola-read-*.bin`) strictly inside the Photoshop plugin's local `PluginData` folder and remove them after the operation finishes (stale leftovers from interrupted runs are swept automatically at Helper startup).
+- `user-settings.json` stores a small local counter (`skinTextureNotice`) counting how many tasks applied skin or areola texture so the experimental reminder in the agent's response stops automatically after a few tasks once both skin and areola textures have been covered; this counter stays strictly local and is never sent anywhere.
+- Note that during normal skin-texture retouching, a connected cloud AI agent routinely inspects the canvas (`ps_get_image`) and document structure before and after applying texture; whatever the agent itself reads is still sent to that agent's vendor under your conversation as described above. See [SECURITY.md](SECURITY.md#procedural-skin-texture-modules-webassembly) for technical details and verification commands.
 
 ## API keys and provider configuration
 
