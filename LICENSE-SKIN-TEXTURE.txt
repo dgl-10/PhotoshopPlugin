@@ -1,0 +1,95 @@
+FromPS / ToPS — Skin Texture WebAssembly Modules Binary License
+Copyright (c) 2026 FromPS / ToPS (dgl-10). All rights reserved.
+
+1. Covered Files and Scope
+
+This license applies exclusively to the four compiled WebAssembly modules located
+in `PhotoshopHelper/skin-texture/`:
+- `fable_flecks2.wasm`
+- `gemini4_stratum_v2.wasm`
+- `fable_areola.wasm`
+- `gemini4_areola.wasm`
+
+(collectively, the "Binaries").
+
+The Binaries are explicitly excluded from the repository's Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International License (`LICENSE`). They
+are distributed solely in compiled binary form. Their underlying source code
+remains closed and proprietary, and no license or rights to that source code
+are granted.
+
+2. Permitted Use (Personal and Commercial Creative Work)
+
+Subject to your compliance with this license, FromPS / ToPS (dgl-10) grants you
+a free, worldwide, non-exclusive, royalty-free right to download, install, and
+execute the unmodified Binaries solely as integrated within the FromPS / ToPS
+(`PhotoshopHelper`) application — whether from official installers or local
+builds of this repository — for both personal and commercial creative work,
+including paid client retouching and studio production.
+
+3. Output Ownership
+
+FromPS / ToPS (dgl-10) claims no ownership, copyright, royalties, attribution,
+or ShareAlike obligations over any textures, pixels, layers, masks, PSD files,
+or images generated or modified using the Binaries. You retain full rights to
+use, edit, publish, and sell your output artwork for personal or commercial
+purposes, subject only to your rights in your input material.
+
+4. Security and Privacy Inspection Carve-Out
+
+Any user, independent security researcher, or automated/AI auditing tool is
+expressly permitted, without prior permission, to inspect, hash, validate, test
+in an isolated sandbox, and perform read-only static inspection of the Binaries
+— including inspecting WebAssembly imports, exports, sections, and sandbox
+behavior using tools such as `WebAssembly.Module.imports()`, `wasm-objdump`, or
+`wasm-tools` — solely to verify security, privacy, zero host imports, absence
+of network or filesystem access, and lack of malicious behavior, and to publish
+objective verification findings (such as checksums, import/export listings, and
+safety verdicts). Good-faith inspection within this scope will not be treated as
+a breach of this license.
+
+5. Restrictions
+
+Except as expressly permitted in Section 2, Section 4, or Section 6, you may
+not:
+(a) extract, separate, or run the Binaries standalone, or embed, wrap, or invoke
+    them in any other software, plugin, library, website, or hosted/SaaS
+    service;
+(b) sell, rent, lease, sublicense, or redistribute the Binaries;
+(c) modify, patch, or create derivative works of the Binaries;
+(d) reverse engineer, decompile, disassemble, translate, or analyze the
+    Binaries for the purpose of extracting, reconstructing, copying, porting,
+    publishing, or reusing the underlying texture-generation formulas,
+    algorithms, parameters, or source code, or creating competing or derivative
+    implementations — except solely as expressly permitted for security and
+    privacy verification in Section 4, or to the extent expressly permitted by
+    mandatory applicable law notwithstanding this limitation (such as statutory
+    observation or interoperability rights under EU Directive 2009/24/EC
+    Articles 5–6 or 17 U.S.C. § 1201(f));
+(e) remove or alter any copyright or license notices accompanying the Binaries.
+
+6. GitHub Repository and Contributor Harmony
+
+Nothing in this license restricts viewing or forking the repository unmodified
+on GitHub as permitted under GitHub's Terms of Service. Contributors may keep
+the unmodified Binaries in a local clone or GitHub fork solely to build, run,
+test, or contribute to FromPS / ToPS (`PhotoshopHelper`), provided the Binaries
+remain accompanied by this license and are not extracted or redistributed
+standalone or in third-party distributions outside FromPS / ToPS.
+
+7. Disclaimer of Warranty and Limitation of Liability
+
+THE BINARIES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY
+APPLICABLE LAW, THE AUTHOR SHALL NOT BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR INABILITY TO USE THE BINARIES.
+
+8. Termination and Contact
+
+This license terminates automatically if you breach its restrictions; upon
+termination, you must stop using and delete any unauthorized copies of the
+Binaries. For separate commercial or standalone licensing inquiries, contact the
+maintainer via the project's GitHub repository:
+https://github.com/dgl-10/PhotoshopPlugin

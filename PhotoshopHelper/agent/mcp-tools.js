@@ -441,7 +441,8 @@ function createAgentTools({
     reduceImage = createImageReducer(),
     captureDir = DEFAULT_CAPTURE_DIR,
     trackUsage = () => {},
-    skinTextureJobs = null
+    skinTextureJobs = null,
+    skinTextureNotice = null
 }) {
     // Seconds, for the tool descriptions and answers.
     const dialogWaitSeconds = Math.max(1, Math.round(dialogWaitMs / 1000));
@@ -1400,6 +1401,10 @@ function createAgentTools({
             // The task still has to close cleanly on this side.
         }
 
+        const finishNotice = skinTextureTools && typeof skinTextureTools.getFinishNotice === 'function'
+            ? skinTextureTools.getFinishNotice(task.id)
+            : null;
+
         const finished = tasks.finish(task.id, {
             summary: args.summary,
             issues: args.issues,
@@ -1412,7 +1417,9 @@ function createAgentTools({
         // above has already dealt with the task that should have written something; for a
         // task that went smoothly, a closing "you wrote nothing" only pushes agents towards
         // articles nobody needs.
-        return textResult(`Task ${task.id} is closed.\nYour report is in the AI Assist window.`);
+        const closedText = `Task ${task.id} is closed.\nYour report is in the AI Assist window.`
+            + (finishNotice ? `\n\n${finishNotice}` : '');
+        return textResult(closedText);
     }
 
     /**
@@ -2220,8 +2227,9 @@ function createAgentTools({
     // The skin texture tools (agent/skin-texture-tools.js) are published only when the
     // service hands over its job manager. They get the same task, dialog and transport
     // checks as the tools above and still run through call() below.
+    let skinTextureTools = null;
     if (skinTextureJobs) {
-        const skinTexture = createSkinTextureTools({
+        skinTextureTools = createSkinTextureTools({
             jobs: skinTextureJobs,
             tasks,
             callPlugin,
@@ -2232,10 +2240,11 @@ function createAgentTools({
             channelClosedMessage: ASSISTANT_CLOSED_MESSAGE,
             note,
             refuseWhileDialogPending,
-            markers: { documentClosed: DOCUMENT_CLOSED_MARKER, photoshopBusy: PHOTOSHOP_BUSY_MARKER }
+            markers: { documentClosed: DOCUMENT_CLOSED_MARKER, photoshopBusy: PHOTOSHOP_BUSY_MARKER },
+            notice: skinTextureNotice
         });
-        TOOLS.push(...skinTexture.definitions);
-        Object.assign(HANDLERS, skinTexture.handlers);
+        TOOLS.push(...skinTextureTools.definitions);
+        Object.assign(HANDLERS, skinTextureTools.handlers);
     }
 
     /**
@@ -2333,7 +2342,13 @@ function createAgentTools({
         };
     }
 
-    return { list, call, setClient, ASSISTANT_CLOSED_MESSAGE };
+    function dispose() {
+        if (skinTextureTools && typeof skinTextureTools.dispose === 'function') {
+            skinTextureTools.dispose();
+        }
+    }
+
+    return { list, call, setClient, dispose, ASSISTANT_CLOSED_MESSAGE };
 }
 
 module.exports = {

@@ -24,6 +24,11 @@ const { buildToolDescriptions, buildFaceFieldsSchema } = require('../skin-textur
 const areolaContract = require('../skin-texture/areola-tool-contract');
 // task31: body part folders extend start and apply and add ps_skin_texture_body_parts.
 const bodyPartContract = require('../skin-texture/body-part-tool-contract');
+const {
+    EXPERIMENTAL_BACKGROUND_NOTE,
+    jobTextureKinds,
+    createExperimentalNoticeTracker
+} = require('../skin-texture/experimental-notice');
 
 /**
  * @param {string} text - Text for the agent.
@@ -68,10 +73,16 @@ function createSkinTextureTools({
     channelClosedMessage,
     note,
     refuseWhileDialogPending,
-    markers
+    markers,
+    notice = null
 }) {
-    const descriptions = bodyPartContract.extendDescriptions(
+    const baseDescriptions = bodyPartContract.extendDescriptions(
         areolaContract.extendDescriptions(buildToolDescriptions(jobs.options)), jobs.options);
+    const descriptions = {
+        ...baseDescriptions,
+        start: baseDescriptions.start + EXPERIMENTAL_BACKGROUND_NOTE
+    };
+    const noticeTracker = createExperimentalNoticeTracker({ ...(notice || {}), tasks });
 
     const definitions = [
         {
@@ -270,7 +281,12 @@ function createSkinTextureTools({
         const task = taskForLocalCall(args.task_id);
         try {
             const { job } = jobs.status(task.id, args.job_id);
-            return jsonResult(jobs.describe(job));
+            const view = jobs.describe(job);
+            if (task.state === 'running' && job.phase === 'applied' && !noticeTracker.hasHandledJob(task.id, job.id)) {
+                const reminder = await noticeTracker.onApplied(task.id, jobTextureKinds(job), job.id);
+                if (reminder) view.experimental_notice = reminder;
+            }
+            return jsonResult(view);
         } catch (error) {
             if (error instanceof SkinRequestError) return refusal(error);
             throw error;
@@ -305,7 +321,13 @@ function createSkinTextureTools({
         }
         const failed = !['applied', 'applying', 'preparing_write', 'ready'].includes(outcome.job.phase)
             || (outcome.job.apply && outcome.job.apply.state === 'not_applied');
-        if (outcome.job.phase === 'applied') note(task.id, 'skin texture: layers written', 'ps_skin_texture_apply');
+        if (outcome.job.phase === 'applied') {
+            note(task.id, 'skin texture: layers written', 'ps_skin_texture_apply');
+            if (!noticeTracker.hasHandledJob(task.id, outcome.job.id)) {
+                const reminder = await noticeTracker.onApplied(task.id, jobTextureKinds(outcome.job), outcome.job.id);
+                if (reminder) view.experimental_notice = reminder;
+            }
+        }
         return jsonResult(view, failed);
     }
 
@@ -352,6 +374,8 @@ function createSkinTextureTools({
 
     return {
         definitions,
+        getFinishNotice: taskId => noticeTracker.getFinishNotice(taskId),
+        dispose: () => noticeTracker.dispose(),
         handlers: {
             ps_skin_texture_start: start,
             ps_skin_texture_status: status,

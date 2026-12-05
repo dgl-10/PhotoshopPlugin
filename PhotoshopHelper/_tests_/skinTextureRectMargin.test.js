@@ -173,8 +173,8 @@ for (const [pxPerMm, margin] of [[1.05, 42], [0.5, 32], [3, 120]]) {
         const taskId = await taskWithGuide(harness);
         const requested = { x: 500, y: 500, width: 64, height: 64 };
         const expected = { x: 500 - margin, y: 500 - margin, width: 64 + 2 * margin, height: 64 + 2 * margin };
-        // Below 2 px/mm a body part needs the person's yes.
-        const extra = pxPerMm < 2 ? { small_scale_confirmed: true } : {};
+        // Below 1 px/mm a body part needs the person's yes.
+        const extra = pxPerMm < 1 ? { small_scale_confirmed: true } : {};
         const job = await computeJob(harness, taskId, 'm', { rect: requested, px_per_mm: pxPerMm, body_part: 'neck', ...extra });
         assert.deepEqual(job.start.rect, expected, 'the answer to start shows the widened rect');
         assert.deepEqual(job.ready.rect, expected);

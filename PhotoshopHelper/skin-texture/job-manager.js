@@ -75,6 +75,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
+const { resolveUnpackedPath } = require('./unpacked-path');
 const adapter = require('./core-adapter');
 const exchangeFiles = require('./exchange-files');
 const scripts = require('./uxp-scripts');
@@ -94,7 +95,7 @@ const areolaReplace = require('./areola-replace');
 const bodyParts = require('./body-parts');
 const bodyPartJob = require('./body-part-job');
 
-const WORKER_FILE = path.join(__dirname, 'worker.js');
+const WORKER_FILE = resolveUnpackedPath(path.join(__dirname, 'worker.js'));
 
 // A face map is a diagnostic attachment, independent of the recipe's texture outputs.
 const hasFaceMap = job => Boolean(job.request.fields && job.request.fields.face);
@@ -123,8 +124,9 @@ const DEFAULT_OPTIONS = {
     // refuses and the agent finishes the task and starts a new one.
     maxRequestsPerTask: 100,
     maxReadyResults: 2,
-    // task31: a body part below this scale (pores smaller than a pixel) is computed only after
-    // the agent has asked the person and passes small_scale_confirmed.
+    // task31: a body part below this scale is computed only after the agent has asked the person
+    // and passes small_scale_confirmed. Why the value is what it is: see the constant's comment
+    // in body-parts.js.
     minBodyPxPerMm: bodyParts.DEFAULT_MIN_BODY_PX_PER_MM,
     // task31: the seed of a request that names none. null: a random seed chosen once per task, so
     // all parts of one picture share it and different pictures differ. A number: always that seed.
@@ -201,8 +203,8 @@ function createSkinTextureJobs({
     const stores = new Map();
     // Exchange files of writes with an unknown outcome: removed once their grace has passed.
     const pendingRemovals = [];
-    // Data folders already swept for orphans in this Helper run.
-    const sweptFolders = new Set();
+    // Data folders mapped to the last timestamp they were swept for orphans in this Helper run.
+    const sweptFolders = new Map();
     let disposed = false;
     // The promise dispose() returned; repeated calls get the same one.
     let disposing = null;
@@ -1424,8 +1426,10 @@ function createSkinTextureJobs({
     }
 
     function maybeSweepOrphans(folder) {
-        if (sweptFolders.has(folder)) return;
-        sweptFolders.add(folder);
+        const t = now();
+        const lastSweptAt = sweptFolders.get(folder);
+        if (lastSweptAt !== undefined && t - lastSweptAt < options.orphanMinAgeMs) return;
+        sweptFolders.set(folder, t);
         exchangeFiles.sweepOrphans(folder, { liveNames: liveFileNames(), minAgeMs: options.orphanMinAgeMs, now })
             .then(report => {
                 if (report.removed.length && logger && typeof logger.info === 'function') {

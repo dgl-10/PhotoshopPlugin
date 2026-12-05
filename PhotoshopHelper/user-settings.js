@@ -41,6 +41,13 @@ const storePromise = import('electron-store').then(StoreModule => {
             // Set once the first MCP agent starts a task. Until then AI Assist shows how to
             // connect an agent; afterwards those instructions stay folded away.
             agentSeen: false,
+            // Tracks how many distinct tasks have applied experimental skin/areola texture,
+            // and whether the notice has been shown for both skin and areolas.
+            skinTextureNotice: {
+                tasks: 0,
+                skinShown: false,
+                areolasShown: false
+            },
             // Size and position of the AI Assist window in Helper, so it reopens where the
             // person left it. Null until the window has been closed at least once.
             assistWindowBounds: null,
@@ -301,6 +308,38 @@ async function markAgentSeen() {
 }
 
 /**
+ * Read the persisted experimental skin-texture notice counter state.
+ *
+ * @returns {Promise<{tasks: number, skinShown: boolean, areolasShown: boolean}>}
+ */
+async function getSkinTextureNoticeState() {
+    const store = await storePromise;
+    const raw = store.get('skinTextureNotice');
+    const tasks = Number.isInteger(raw && raw.tasks) && raw.tasks >= 0 ? raw.tasks : 0;
+    return {
+        tasks,
+        skinShown: Boolean(raw && raw.skinShown),
+        areolasShown: Boolean(raw && raw.areolasShown)
+    };
+}
+
+/**
+ * Persist the experimental skin-texture notice counter state.
+ *
+ * @param {{tasks: number, skinShown: boolean, areolasShown: boolean}} next
+ * @returns {Promise<void>}
+ */
+async function saveSkinTextureNoticeState(next) {
+    const store = await storePromise;
+    const tasks = Number.isInteger(next && next.tasks) && next.tasks >= 0 ? next.tasks : 0;
+    store.set('skinTextureNotice', {
+        tasks,
+        skinShown: Boolean(next && next.skinShown),
+        areolasShown: Boolean(next && next.areolasShown)
+    });
+}
+
+/**
  * Read the last size and position of the AI Assist window.
  *
  * @returns {Promise<{x: number, y: number, width: number, height: number}|null>}
@@ -504,6 +543,8 @@ module.exports = {
     setAgentJournalEnabled,
     isAgentSeen,
     markAgentSeen,
+    getSkinTextureNoticeState,
+    saveSkinTextureNoticeState,
     getAssistWindowBounds,
     setAssistWindowBounds,
     // CLI settings

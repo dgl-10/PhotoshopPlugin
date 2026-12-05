@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * Strict host for the private, import-free SkinBench binaries.
+ * Strict host for the import-free SkinBench WebAssembly binaries.
  * Each computation gets a fresh instance in a disposable worker. Only compiled code is
  * cached here; Wasm linear memory and response buffers never escape that worker.
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { resolveUnpackedPath } = require('./unpacked-path');
 const { DEFAULT_RECIPE, FORMULA_DEFINITIONS } = require('./formula-definitions');
 const { AREOLA_DEFINITIONS } = require('./areola-definitions');
 const modules = new Map();
@@ -33,15 +34,15 @@ function verifyWasmBytes(bytes, formulaId) {
     return actual;
 }
 
-/** Missing assets are expected in public checkouts; never substitute another formula. */
+/** Read a pinned binary and verify its SHA-256 digest before compiling. */
 function readVerified(formulaId) {
     const formula = definition(formulaId);
-    const file = path.join(__dirname, formula.fileName);
+    const file = resolveUnpackedPath(path.join(__dirname, formula.fileName));
     let bytes;
     try {
         bytes = fs.readFileSync(file);
     } catch (error) {
-        throw new Error(`Skin texture core ${file} is unavailable (${error.code || error.message}). Put the matching private ${formula.fileName} there; it is not kept in git.`);
+        throw new Error(`Skin texture core ${file} is unavailable (${error.code || error.message}). Reinstall PhotoshopHelper or restore the pinned ${formula.fileName} from the repository.`);
     }
     verifyWasmBytes(bytes, formulaId);
     return bytes;
@@ -71,15 +72,20 @@ function getWasmCoreIdentity() {
     return { name: DEFAULT_RECIPE, version: '2.0.0', sha256, matchesPinned: true, formulas };
 }
 
+/** Compile a WebAssembly module and reject any binary that declares host imports. */
+function compileImportFreeModule(bytes, label = 'Wasm module') {
+    const module = new WebAssembly.Module(bytes);
+    if (WebAssembly.Module.imports(module).length) {
+        throw new Error(`${label}: host imports are not allowed.`);
+    }
+    return module;
+}
+
 /** Reverify the disk asset even if its compiled module was already cached in this thread. */
 function loadWasmModule(formulaId) {
     const bytes = readVerified(formulaId);
     if (!modules.has(formulaId)) {
-        const module = new WebAssembly.Module(bytes);
-        if (WebAssembly.Module.imports(module).length) {
-            throw new Error(`${definition(formulaId).fileName}: host imports are not allowed.`);
-        }
-        modules.set(formulaId, module);
+        modules.set(formulaId, compileImportFreeModule(bytes, definition(formulaId).fileName));
     }
     return modules.get(formulaId);
 }
@@ -170,4 +176,8 @@ function executeWasm(formulaId, request, targetInstance = null, areolaMask = nul
     }
 }
 
-module.exports = { verifyWasmBytes, readVerified, checkWasmCore, getWasmCoreIdentity, loadWasmModule, createWasmInstance, executeWasm };
+module.exports = {
+    verifyWasmBytes, readVerified, checkWasmCore, getWasmCoreIdentity, loadWasmModule, createWasmInstance, executeWasm,
+    // Exported for testing only; production code compiles verified pinned files via loadWasmModule.
+    compileImportFreeModule
+};

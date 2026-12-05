@@ -1,0 +1,11 @@
+License Notice for PhotoshopHelper/skin-texture/
+
+- All `.js` source files in this directory are licensed under CC BY-NC-SA 4.0
+  (see `../../LICENSE`).
+- The four compiled `.wasm` binary modules (`fable_flecks2.wasm`,
+  `gemini4_stratum_v2.wasm`, `fable_areola.wasm`, `gemini4_areola.wasm`) are
+  closed-source proprietary binaries excluded from CC BY-NC-SA 4.0 and governed
+  exclusively by `../../LICENSE-SKIN-TEXTURE.txt`.
+- `../../LICENSE-SKIN-TEXTURE.txt` permits free use inside FromPS / ToPS
+  (including commercial client retouching) and explicitly authorizes security,
+  privacy, and zero-import inspection of the `.wasm` files.

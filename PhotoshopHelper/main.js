@@ -80,8 +80,10 @@ const { createKbUpdater } = require('./kb-updater');
 const { LOCAL_API_PREFIX, createLocalGenerationRouter, createLocalGenerationService } = require('./localGenerationApi');
 const { listClientProviders } = require('./providers-discovery');
 const { createAuthMiddleware, createSameOriginCorsMiddleware, createPasswordGate, isSameOriginRequest, maskAuthorizationHeader, requestHasToken } = require('./auth');
-const { writePairingFile } = require('./plugin-pairing');
-const { getPluginToken, regeneratePluginToken, getLocalApiToken, regenerateLocalApiToken, saveTokenToUserEnvironment, getTokenFromUserEnvironment, isAgentJournalEnabled, setAgentJournalEnabled, isAgentSeen, markAgentSeen } = require('./user-settings');
+const { writePairingFile, findPluginDataFolders } = require('./plugin-pairing');
+const { sweepOrphansInFolders } = require('./skin-texture/exchange-files');
+const { DEFAULT_OPTIONS: SKIN_TEXTURE_DEFAULT_OPTIONS } = require('./skin-texture/job-manager');
+const { getPluginToken, regeneratePluginToken, getLocalApiToken, regenerateLocalApiToken, saveTokenToUserEnvironment, getTokenFromUserEnvironment, isAgentJournalEnabled, setAgentJournalEnabled, isAgentSeen, markAgentSeen, getSkinTextureNoticeState, saveSkinTextureNoticeState } = require('./user-settings');
 const { createWsBridgeServer } = require('./ws-bridge');
 const { createMcpRouter } = require('./mcp-server');
 const { createAgentService, resolveAgentPaths } = require('./agent');
@@ -184,6 +186,7 @@ let localApiToken = '';
 // started still receives its token without the user restarting anything.
 const PAIRING_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 let pairingRefreshTimer = null;
+let skinTextureOrphanSweepTimer = null;
 
 // WebSocket bridge server for plugin ↔ Helper bidirectional communication.
 // Runs on a separate port (18346) alongside the main HTTP server.
@@ -252,9 +255,12 @@ function initAgentService() {
         helperVersion: VERSION,
         logger: log,
         trackUsage,
-        // The installed Helper ships without formulas.wasm: the skin texture tools stay
-        // published but answer that the feature is in development.
-        skinTexture: { inDevelopment: app.isPackaged }
+        // Installed builds ship the verified, import-free skin texture WebAssembly modules.
+        skinTexture: {},
+        skinTextureNotice: {
+            loadState: getSkinTextureNoticeState,
+            saveState: saveSkinTextureNoticeState
+        }
     });
 
     initAssistWindow({ agentService, port: PORT });
@@ -1913,6 +1919,27 @@ app.whenReady().then(async () => {
         log.info('Building the document agent...');
         initAgentService();
 
+        const startupMs = Date.now();
+        const runSkinTextureOrphanSweep = label => {
+            void sweepOrphansInFolders(findPluginDataFolders(), {
+                liveNames: new Set(),
+                minAgeMs: SKIN_TEXTURE_DEFAULT_OPTIONS.orphanMinAgeMs,
+                maxMtimeMs: startupMs
+            }).then(report => {
+                if (report.removed.length) {
+                    log.info(`[skin-texture] ${label} removed ${report.removed.length} orphaned file(s).`);
+                }
+            }).catch(() => {});
+        };
+        runSkinTextureOrphanSweep('Startup sweep');
+        skinTextureOrphanSweepTimer = setTimeout(() => {
+            skinTextureOrphanSweepTimer = null;
+            runSkinTextureOrphanSweep('Delayed startup sweep');
+        }, SKIN_TEXTURE_DEFAULT_OPTIONS.orphanMinAgeMs + 5_000);
+        if (typeof skinTextureOrphanSweepTimer.unref === 'function') {
+            skinTextureOrphanSweepTimer.unref();
+        }
+
         log.info('Starting HTTP server...');
         startHttpServer();
 
@@ -1941,6 +1968,11 @@ app.on('before-quit', () => {
     if (devTempCleanupTimer) {
         clearInterval(devTempCleanupTimer);
         devTempCleanupTimer = null;
+    }
+
+    if (skinTextureOrphanSweepTimer) {
+        clearTimeout(skinTextureOrphanSweepTimer);
+        skinTextureOrphanSweepTimer = null;
     }
 
     // Clean up temp file

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Identity and availability of the two private areola binaries (task20).
+ * Identity and availability of the two pinned areola WebAssembly binaries (task20).
  *
  * The check is separate from availability.js on purpose: the skin recipe keeps working when an
  * areola binary is missing, and only a request with areolas is refused, naming the variant and

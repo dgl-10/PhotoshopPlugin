@@ -2,6 +2,15 @@
 
 All notable changes to **FromPS / ToPS** and **PhotoshopHelper** are documented in this file.
 
+## [Unreleased]
+
+### 🧪 Experimental Features
+- **Procedural Skin & Areola Micro-Texture**: Enabled local procedural skin and areola micro-texture generation (`ps_skin_texture_*` MCP tools) in packaged PhotoshopHelper builds as an experimental feature (face with 6-point map, body parts, and areolas via blue/yellow stencil). Two formula variants (Fable and Gemini) run locally inside zero-import WebAssembly modules in disposable worker threads and write non-destructive Linear Light layers. Testing so far has been mostly on images of young light-skinned women; images featuring other skin tones, age groups, or men have not been tested yet.
+
+### 🔒 Security, Verification & Licensing
+- **Zero-Import `.wasm` Verification & Build Attestations**: Shipped the four pinned `.wasm` binaries (`fable_flecks2.wasm`, `gemini4_stratum_v2.wasm`, `fable_areola.wasm`, `gemini4_areola.wasm`) unpacked for verification, added automated `.wasm` hash/zero-import checks and GitHub artifact build provenance attestations (`actions/attest-build-provenance`) to the release workflow, and documented independent verification commands in `SECURITY.md`.
+- **Mixed Licensing**: Added [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt) for the four compiled `.wasm` modules (free personal and commercial retouching use inside FromPS / ToPS, unconditional output ownership, and explicit authorization for security/privacy inspection while keeping formula source code closed) alongside CC BY-NC-SA 4.0 in [LICENSE](LICENSE).
+
 ## [1.3.6]
 
 ### 🛠️ Improvements & Maintenance

@@ -11,6 +11,7 @@ const adapter = require('../skin-texture/core-adapter');
 const exchange = require('../skin-texture/exchange');
 const faceMap = require('../skin-texture/face-map');
 const { FORMULA_DEFINITIONS } = require('../skin-texture/formula-definitions');
+const { AREOLA_DEFINITIONS } = require('../skin-texture/areola-definitions');
 const { missingBinaryReason, runWorker } = require('./skinTextureTestSupport');
 const { FORMULAS, CASES, independentRequest } = require('./skinTextureEquivalenceCases');
 const FIXTURE_FILE = path.join(__dirname, 'fixtures', 'skin-v2-checksums.json');
@@ -25,12 +26,31 @@ for (const formula of FORMULAS) {
     });
 }
 
-test('private formulas stay outside Git and the installer', () => {
+test('release formulas are not gitignored, ship unpacked with binary license, and have zero Wasm imports', () => {
     const root = path.resolve(__dirname, '../..');
-    const tracked = execFileSync('git', ['ls-files', '*.wasm'], { cwd: root, encoding: 'utf8' });
-    assert.equal(tracked.trim(), '', 'no private binary is tracked');
-    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\*\.wasm\s*$/m);
-    assert.ok(require('../package.json').build.files.includes('!skin-texture/*.wasm'));
+    const pkg = require('../package.json');
+    const allModules = [...Object.values(FORMULA_DEFINITIONS), ...Object.values(AREOLA_DEFINITIONS)];
+    for (const modDef of allModules) {
+        const relPath = path.join('PhotoshopHelper', 'skin-texture', modDef.fileName).replace(/\\/g, '/');
+        let ignored = true;
+        try {
+            execFileSync('git', ['check-ignore', '-q', relPath], { cwd: root });
+        } catch (error) {
+            // git check-ignore exits 1 when the path is not ignored.
+            if (error.status === 1) ignored = false;
+            else throw error;
+        }
+        assert.equal(ignored, false, `${relPath} must not be ignored by .gitignore`);
+
+        const bytes = fs.readFileSync(path.join(__dirname, '../skin-texture', modDef.fileName));
+        loader.verifyWasmBytes(bytes, modDef.id);
+        assert.equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length, 0, `${modDef.fileName} must declare 0 imports`);
+    }
+    assert.doesNotMatch(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\*\.wasm\s*$/m);
+    assert.equal(pkg.build.files.includes('!skin-texture/*.wasm'), false);
+    assert.equal(pkg.build.files.includes('!dist/**'), true);
+    assert.equal(Array.isArray(pkg.build.asarUnpack) && pkg.build.asarUnpack.includes('skin-texture/**/*'), true);
+    assert.equal(pkg.build.extraFiles.some(entry => entry && entry.to === 'LICENSE-SKIN-TEXTURE.txt'), true);
 });
 
 test('pinned face fixtures exercise changed bytes across both formulas', () => {

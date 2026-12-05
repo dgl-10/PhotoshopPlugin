@@ -51,6 +51,7 @@ Most AI plugins for Photoshop require an embedded API key and charge a fee for e
 - The agent reaches Photoshop through the plugin's **FromPS / ToPS AI** line: a WebSocket channel (`ws://127.0.0.1:18346`) that opens only when the person turns the line on from the panel menu, and closes itself after an hour without tasks (`PHOTOSHOP_HELPER_AGENT_LINE_IDLE_MINUTES` changes this)
 - The AI Assist window (Helper tray → **AI Agent for Photoshop → AI Assist...**) shows the connection, the running task with its steps, the agent's final report, and the setup instructions
 - A knowledge base of verified Photoshop recipes is handed to the agent through the `ps_kb_` tools. Helper downloads the author's articles from the repository's `main` branch, so changes reach installed copies without a release; articles written by agents stay in the person's own data folder
+- Procedural skin micro-texture (experimental, `ps_skin_texture_*` tools) computes local face, body-part, and areola micro-relief layers via four import-free WebAssembly modules (`PhotoshopHelper/skin-texture/*.wasm`) running in disposable Node `worker_threads` and writing non-destructive Linear Light layers back through the plugin's `PluginData` exchange folder
 
 ## 🚀 Installation & Setup
 
@@ -207,6 +208,7 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
     │   ├── task-session.js               # Document-bound task session coordinator and timeout tracking
     │   ├── mcp-setup.js                  # MCP registration commands and setup text for agents
     │   ├── mcp-tools.js                  # Core Photoshop document MCP tools (ps_* commands)
+    │   ├── skin-texture-tools.js         # MCP tool definitions and handlers for procedural skin micro-texture (ps_skin_texture_*)
     │   ├── combine-tools.js              # Aggregates document (ps_*) and generation (gen_*) tool layers
     │   ├── gen-tools.js                  # MCP tools for image generation (gen_* commands)
     │   ├── journal.js                    # Diagnostic logger for MCP tool calls and results
@@ -235,6 +237,7 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
     ├── knowledge-base/                   # Author knowledge base for the agent (downloaded by installed Helpers from main)
     │   ├── rules.md                      # Rules handed to the agent at ps_start_task
     │   └── articles/                     # One verified recipe per article
+    ├── skin-texture/                     # Procedural skin & areola micro-texture subsystem (workers, Wasm host, pinned *.wasm binaries)
     ├── setup/                            # Initial configuration and setup wizard
     │   ├── config-paths.js               # Logic for locating configuration files
     │   ├── first-run-wizard.html         # First run configuration UI
@@ -338,10 +341,11 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18345/mcp' -Headers $heade
 
 The tool list is built from two layers merged by `agent/combine-tools.js`:
 
-- `agent/mcp-tools.js` — document tools (`ps_`, `from_ps_`, `to_ps_`) and the knowledge
-  base tools (`ps_kb_`). Every call except `ps_start_task` requires the task id it
-  returns; a document tool is sent to the plugin over the WebSocket channel
-  (`ws-bridge.js` in Helper, `modules/ws-bridge.js` and `modules/command-handlers.js`
+- `agent/mcp-tools.js` — document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge
+  base tools (`ps_kb_`), and the procedural skin texture tools (`ps_skin_texture_*` via
+  `agent/skin-texture-tools.js` and `skin-texture/`). Every call except `ps_start_task`
+  requires the task id it returns; a document tool is sent to the plugin over the WebSocket
+  channel (`ws-bridge.js` in Helper, `modules/ws-bridge.js` and `modules/command-handlers.js`
   in the plugin) and fails with a readable message when the **FromPS / ToPS AI** line is
   off.
 - `agent/gen-tools.js` — generation tools (`gen_`) over the same generation service as
@@ -398,7 +402,12 @@ None of them starts Photoshop, a real CLI, or a paid provider.
 Suites that cover the MCP server and the agent: `mcpServer`, `agentTools`, `genTools`,
 `agentService`, `agentTaskSession`, `agentKnowledgeBase`, `kbUpdater`, `wsBridge`,
 `batchPlayWatch`, `agentLineSource`. Suites that cover the CLI integration:
-`agentCliRunner`, `cliImageProvider`, `cliModelsCache`, `cliTranscript`.
+`agentCliRunner`, `cliImageProvider`, `cliModelsCache`, `cliTranscript`. Suites that cover
+procedural skin micro-texture, Wasm integrity/equivalence, areola stencils, body-part folders,
+and packaged release wiring: the `skinTexture*` test files (`skinTextureCore`, `skinTextureJobs`,
+`skinTextureMcp`, `skinTextureRecipes`, `skinTextureWasmEquivalence`, `skinTextureAreolas*`,
+`skinTextureBodyParts`, `skinTextureSeed`, `skinTextureRectMargin`, `skinTexture16BitMask`,
+`skinTextureInDevelopment`, `skinTextureRelease`).
 
 `_tests_/localGenerationApi.test.js` starts an isolated Express server with a mocked
 generator. It validates direct generation inputs, polling states, absolute-path
@@ -434,20 +443,21 @@ are documented in `PhotoshopHelper/Providers_Configuration_Guide.md` under
    1. Add release information and a summary of changes to `CHANGELOG.md`.
    2. Review and update all relevant `.md` files (such as `README.md`, `DEVELOPMENT.md`, `SECURITY.md`, `PRIVACY.md`, `SUPPORT.md`, `CONTRIBUTING.md`, `PhotoshopHelper/README.md`, `PhotoshopHelper/Providers_Configuration_Guide.md`, `PhotoshopHelper/Local_Generation_API.md`) if new features, configurations, or changes require updates. `Local_Generation_API.md` and `Providers_Configuration_Guide.md` ship with the installer and are read by agents through the `gen_` tools.
    3. Review and update the two GitHub Pages in the `docs` folder (`docs/index.html` and `docs/manual/index.html`) if UI features, user guides, or manual instructions need adjustments.
-5. Build the application installer using one of the following methods:
+5. Verify the skin-texture `.wasm` modules before building: run `npm test` inside `PhotoshopHelper` to confirm all four `.wasm` files exist, match their pinned SHA-256 checksums, and declare `0` WebAssembly imports; if any `.wasm` file was replaced or renamed, update its SHA-256 in `SECURITY.md` (and filenames in `LICENSE`, `LICENSE-SKIN-TEXTURE.txt`, and `PhotoshopHelper/skin-texture/NOTICE.txt`, if changed).
+6. Build the application installer using one of the following methods:
    - **Method A: Local Build (Windows only)**
      1. Run `npm run dist:win` in PowerShell with admin rights.
-     2. The installer will be created in the `PhotoshopHelper/dist` folder as `PhotoshopHelper Setup [version].exe`.
+     2. The installer will be created in the `PhotoshopHelper/dist` folder as `PhotoshopHelper Setup [version].exe`. (Note: `electron-builder` unpacks `skin-texture/**/*` into `app.asar.unpacked/` so `worker_threads` and `.wasm` reads work in packaged builds, and excludes `!dist/**` so builds with an external output directory do not pick up stale `PhotoshopHelper/dist` files.)
    - **Method B: GitHub Actions Build (Auto-Update via GitHub Releases)**
      1. Commit and push your changes to the repository.
-     2. Go to the **Actions** tab on GitHub, select the **Build App Binaries** workflow, click "Run workflow" and enter the new version number.
+     2. Go to the **Actions** tab on GitHub, select the **Build App Binaries** workflow, click "Run workflow" and enter the new version number. The workflow verifies the four pinned `.wasm` hashes and zero-import constraint, builds Windows and macOS installers, and generates cryptographic build provenance attestations (`actions/attest-build-provenance`).
      3. Once the workflow completes, go to the **Releases** section on your GitHub repository page.
-     4. You will find a new **Draft** release created automatically (containing the installers and `latest.yml` files). 
-     5. Edit the draft, add any release notes (you can use the AI assistant's `/generate-release-notes` skill to generate them), and click **Publish release**. As soon as it's published, the auto-updater in the app will detect the new version.
-6. Post-release (Update GitHub Pages):
+     4. You will find a new **Draft** release created automatically (containing the installers and `latest.yml` files).
+     5. Edit the draft, add any release notes (you can use the AI assistant's `/generate-release-notes` skill to generate them), and click **Publish release**. With **Immutable releases** enabled in repository Settings, the published tag and assets cannot be altered later. As soon as it's published, the auto-updater in the app will detect the new version.
+7. Post-release (Update GitHub Pages):
    1. Update `APP_VERSION` at the top of `docs/script.js` to match the newly published version so the GitHub Pages download links and displayed version point to the live release.
    2. Commit and push the changes to update GitHub Pages.
 
 ## 📜 License
 
-This project is licensed under the CC BY-NC-SA 4.0 License.
+Source code and documentation are licensed under the CC BY-NC-SA 4.0 License ([LICENSE](LICENSE)), except the four compiled WebAssembly modules in `PhotoshopHelper/skin-texture/*.wasm`, which are closed-source proprietary binaries licensed under [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt).
