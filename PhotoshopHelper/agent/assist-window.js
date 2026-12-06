@@ -68,7 +68,7 @@ function registerIpc() {
 
     ipcMain.handle('agent-assist:get-state', () => {
         const service = getAgentService();
-        return service ? service.getState() : null;
+        return service ? service.getState({ includeKnowledgeBase: false }) : null;
     });
 
     ipcMain.handle('agent-assist:stop', () => {

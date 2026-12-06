@@ -155,15 +155,20 @@ function createAgentService({
     });
 
     /**
-     * Return everything the plugin line and the AI Assist window need to show.
+     * Return the current agent state for the plugin line, the AI Assist window, or API clients.
      *
-     * @returns {object} Current channel, task, progress, report, and knowledge-base state.
+     * @param {object} [options] - Optional state fields to include in the response.
+     * @param {boolean} [options.includeKnowledgeBase=true] - Include the live knowledge-base
+     *   article count and user directory. This defaults to true for the complete API contract;
+     *   UI pollers may omit it because counting articles performs synchronous filesystem reads.
+     * @returns {object} Current channel, task, progress, report, and optional knowledge-base state.
      */
-    function getState() {
+    function getState(options = {}) {
         const bridge = getBridge();
         const task = tasks.getCurrent();
+        const includeKnowledgeBase = options?.includeKnowledgeBase !== false;
 
-        return {
+        const state = {
             channel: {
                 connected: Boolean(bridge) && bridge.getConnectedClients() > 0,
                 clients: bridge ? bridge.getConnectedClients() : 0,
@@ -193,11 +198,18 @@ function createAgentService({
             // The plugin's AI line reads this to run its own "an hour without tasks" clock
             // and to show the remaining minutes; see modules/agent-line.js.
             idleWithoutTaskMs,
-            knowledgeBase: {
+        };
+
+        // Keep the full state as the default for existing HTTP clients, but let the two
+        // polling UIs skip this synchronous filesystem scan when they do not display it.
+        if (includeKnowledgeBase) {
+            state.knowledgeBase = {
                 articles: knowledgeBase.listArticles().length,
                 userDir: knowledgeBase.paths.userDir
-            }
-        };
+            };
+        }
+
+        return state;
     }
 
     /**
