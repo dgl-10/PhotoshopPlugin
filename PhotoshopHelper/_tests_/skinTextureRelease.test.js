@@ -269,7 +269,10 @@ test('experimental notice tracker: unrelated tasks never advance counter; multip
     assert.equal(BOTH_NOTICE, EXPERIMENTAL_NOTICE_TEXT);
     assert.match(SKIN_NOTICE, /explain that procedural skin micro-texture is an experimental feature/);
     assert.doesNotMatch(SKIN_NOTICE, /procedural skin and areola micro-texture|procedural areola micro-texture/);
+    assert.doesNotMatch(SKIN_NOTICE, /\bareola/i);
     assert.match(AREOLA_NOTICE, /procedural areola micro-texture/);
+    assert.doesNotMatch(AREOLA_NOTICE, /both skin and areola/i);
+    assert.match(BOTH_NOTICE, /once both skin and areola textures have been covered/);
     assert.match(EXPERIMENTAL_NOTICE_TEXT, /standalone note/i);
     assert.match(EXPERIMENTAL_NOTICE_TEXT, /images of young light-skinned women/i);
 
@@ -447,6 +450,7 @@ test('end-to-end agent service emits experimental_notice once per task, ignores 
     const finish1 = await call('ps_finish_task', { task_id: t1, summary: 'done' });
     assert.equal(finish1.text.includes(SKIN_NOTICE), true);
     assert.equal(finish1.text.includes('procedural skin and areola micro-texture'), false);
+    assert.doesNotMatch(finish1.text, /\bareola/i);
     assert.deepEqual(persisted, { tasks: 1, skinShown: true, areolasShown: false });
 
     const t2 = (await call('ps_start_task', { intent: 'unrelated task' })).text.match(/(task-[a-f0-9]+)/)[1];

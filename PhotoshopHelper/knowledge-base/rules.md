@@ -75,14 +75,14 @@ not move tone and colour into it just because it has sliders for them.
 
 ## Selections, cutouts, and FromPS / ToPS
 
-For cutting out an object or making a selection from a script, start by checking what
-Photoshop's own tools give you (`select-subject-and-color-range`), and look at the edge
-with `ps_get_image`. When the edge is fine or see-through — hair, fur, smoke, lace — and
-comes out chopped, refine that selection with Select and Mask, Refine Hair included
-(`select-and-mask`), and look again. When it is still wrong, or the selection misses whole
-parts of the object, an image generator can draw a black-and-white mask of a capture and
-`to_ps_place_back` (`mode: "inpaint_mask"`) turns it into the selection: see
-`select-with-ai-inpaint-mask`.
+Ways to make a selection or a mask: Photoshop's own tools
+(`select-subject-and-color-range`), Select and Mask with Refine Hair (`select-and-mask`),
+your own pixel analysis, or a black-and-white mask an image generator draws from a capture,
+which `to_ps_place_back` (`mode: "inpaint_mask"`) turns into the selection
+(`select-with-ai-inpaint-mask`). Photoshop's own commands are quick and cheap to try. A mask
+built from pixel analysis usually takes many script runs and many looks, which costs the
+person time and tokens; a generated mask usually takes one to three generations and a look
+at each.
 
 The `from_ps_` and `to_ps_` tools are for your own work as much as for the person's — you
 do not need to wait for the person to name the FromPS / ToPS panel:
@@ -100,9 +100,8 @@ do not need to wait for the person to name the FromPS / ToPS panel:
   their own article (`generator-hands-and-feet`). After placing, look at the border and
   correct a tone shift with adjustment layers clipped to the new layer
   (`placed-piece-tone-match`).
-- **To get a clean selection or cutout of a hard edge**, capture the object and place the
-  generated black-and-white mask back with `mode: "inpaint_mask"`
-  (`select-with-ai-inpaint-mask`).
+- **For a selection or cutout**, capture the area and place the generated black-and-white
+  mask back with `mode: "inpaint_mask"` (`select-with-ai-inpaint-mask`).
 - **When the area is near nudity, underwear or swimwear**, read
   `generator-moderation-crop` and `generator-moderation-cover-layer` before you capture so
   a public generator does not refuse the piece.
@@ -118,7 +117,8 @@ Who generates depends on which agent you are:
   Grok works as the next point says (`select-with-ai-inpaint-mask`). If your tool refuses
   because a generation limit is reached — Antigravity has one — do not retry and do not
   switch to paid generation on your own: tell the person the limit was reached and work as
-  the next point says.
+  the next point says. Antigravity's limit is small and changes; a mask that needs two or
+  three tries can use it up and leave nothing for the rest of the task.
 - **Any other agent** (Claude Code has no image generator at all). Give the person the
   prompt and the capture's number in the FromPS card. They drag the piece into their own
   chatbot or generator, or send it to the panel's WebHelper, and then put the result into

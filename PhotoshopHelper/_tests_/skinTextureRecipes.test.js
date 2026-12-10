@@ -199,6 +199,12 @@ test('recipe skin_v2 end-to-end with selection mask source', async t => {
     assert.ok(f1Group);
     assert.equal(f2Group.visible, false);
     assert.equal(f1Group.visible, true);
+    // Author's decision of 10 December 2026: the Formula 2 group starts at 75%, Formula 1 and Skin at 100%.
+    assert.equal(f2Group.opacity, 75);
+    assert.equal(f1Group.opacity, 100);
+    assert.equal(harness.fake.findLayerById(f2Group.id).opacity, 75);
+    assert.equal(harness.fake.findLayerById(f1Group.id).opacity, 100);
+    assert.equal(structure.mainGroup.opacity, 100);
     assert.equal(structure.subgroups.find(g => g.name === 'Formula 3'), undefined);
 
     // Inspect actual DOM order and per-formula layer names, independently of the report.

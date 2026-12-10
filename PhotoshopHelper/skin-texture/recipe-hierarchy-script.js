@@ -57,7 +57,7 @@ const CREATE_HIERARCHY = `
         created.push(group.id);
         await group.move(skinGroup, C.ElementPlacement.PLACEINSIDE);
         group.blendMode = C.BlendMode.PASSTHROUGH;
-        group.opacity = 100;
+        group.opacity = (components[0].groupOpacity ?? 1) * 100;
         for (const component of components.slice().reverse()) {
             // Select only a group created by this attempt. makeVisible:false prevents
             // selection from revealing other layers or hidden ancestors.

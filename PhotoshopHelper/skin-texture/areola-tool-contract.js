@@ -7,6 +7,7 @@
  * Updated for task25 on 21 November 2026 so fields.face mentions both formulas.
  * Rewritten for task35 on 1 December 2026: areolas always follow the blue/yellow stencil, the
  * numbers are the agent's optional estimates, and the texts are hints rather than procedures.
+ * fields text updated on 8 December 2026 so the face points no longer read as optional estimates.
  */
 
 const { AREOLA_DEFINITIONS, groupNameOf } = require('./areola-definitions');
@@ -31,7 +32,7 @@ const ADDITIONS = Object.freeze({
     apply: APPLY_PREFIX + (ALLOW_AGENT_FORMULA_COMPARISON ? APPLY_COMPARISON.enabled : APPLY_COMPARISON.disabled),
     params: ' areolaStrength (0-20, default 1, for jobs with areolas).',
     recipe: 'Optional recipe. Default "skin_v2" computes both skin formulas plus the areolas of a stencil. "areola_v1" computes the areola groups only.',
-    fields: 'Optional face landmarks and/or areola estimates in document coordinates.'
+    fields: 'face: six facial landmarks used by both skin formulas; pass them whenever the rect covers facial skin. areolas: optional estimates per painted side. Document coordinates.'
 });
 
 /**

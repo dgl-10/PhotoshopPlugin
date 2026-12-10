@@ -124,6 +124,8 @@ for (const bits of [8, 16]) {
         assert.deepEqual(groups.map(group => group.name), [...AREOLA_VARIANTS.map(v => v.group), ...FORMULA_GROUP_NAMES]);
         // Fable starts visible, Gemini hidden.
         assert.deepEqual(groups.map(group => group.visible), [true, false, true, false]);
+        // Only the skin Formula 2 group starts at 75%; both areola groups and Formula 1 stay at 100%.
+        assert.deepEqual(groups.map(group => group.opacity), [100, 100, 100, 75]);
         assert.ok(groups.every(group => group.kind === 'group'));
         assert.equal(root.layerSectionExpanded, true, 'outer Skin group stays expanded');
         assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola and skin formula folders start collapsed');

@@ -26,14 +26,19 @@ function noticeSubject({ hasSkin = true, hasAreolas = true } = {}) {
 }
 
 function buildExperimentalNoticeText(kinds = { hasSkin: true, hasAreolas: true }) {
-    const subject = noticeSubject(kinds);
+    const { hasSkin = true, hasAreolas = true } = kinds || {};
+    const subject = noticeSubject({ hasSkin, hasAreolas });
+    // Only mention both texture kinds when both are included in this notice.
+    const stopHint = hasSkin && hasAreolas
+        ? 'Helper stops sending this reminder automatically after a few tasks once both skin and areola textures have been covered.'
+        : 'Helper stops sending this reminder automatically after a few tasks.';
     return (
         'IMPORTANT — include a clearly visible standalone note at the end of your reply '
         + '(its own short paragraph or callout, not buried inside another paragraph) so the person actually sees it: '
         + `explain that ${subject} is an experimental feature whose formulas are still evolving `
         + 'and results vary from image to image, and that testing so far has been mostly on images of young light-skinned women '
         + '(images featuring other skin tones, age groups, or men have not been tested yet, so results there may be weaker). '
-        + 'Helper stops sending this reminder automatically after a few tasks once both skin and areola textures have been covered.'
+        + stopHint
     );
 }
 

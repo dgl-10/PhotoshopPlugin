@@ -140,6 +140,8 @@ test('tools/list publishes the skin texture tools next to the existing ones', as
 
     const apply = tools.find(t => t.name === 'ps_skin_texture_apply');
     assert.match(apply.description, /Formula 2 is hidden with "Pores" and "Furrows"\. All four layers/);
+    assert.match(start.description, /The Formula 2 group starts at Opacity 75%/);
+    assert.match(apply.description, /The Formula 2 group starts at Opacity 75%/);
     assert.ok('mask_source' in apply.inputSchema.properties, 'mask_source is in apply schema');
     assert.match(apply.description, /For areola_v1, .*job_id.* without a group mask/);
     assert.match(apply.description, /stencil layer goes hidden into the new group/);

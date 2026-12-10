@@ -1533,7 +1533,7 @@ function createSkinTextureJobs({
                 // task31: where a body part folder went and which skin_group_id the next part takes.
                 const part = bodyPartJob.appliedText(job);
                 if (job.request.layout && job.request.layout.areolas) return `Skin texture recipe applied. ${areolaJob.appliedText(job)}${map}${part}`;
-                return 'Skin texture recipe applied. Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows), with one common mask. All four layers use Linear Light at 50% opacity. One Undo removes the complete History step. Repeated apply never writes again. ' + postApplyComparisonGuidance() + map + part;
+                return 'Skin texture recipe applied. Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows), with one common mask. All four layers use Linear Light at 50% opacity. The Formula 2 group starts at 75% opacity. One Undo removes the complete History step. Repeated apply never writes again. ' + postApplyComparisonGuidance() + map + part;
             }
             case 'apply_unknown':
                 return `The outcome of the write is unknown. Before anything else look at the document (ps_get_document) `

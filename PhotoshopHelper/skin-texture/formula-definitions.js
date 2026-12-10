@@ -22,6 +22,9 @@ const FORMULA_DEFINITIONS = Object.freeze({
     }),
     formula_2: Object.freeze({
         id: 'formula_2', version: 2, name: 'Formula 2', visible: false,
+        // Author's decision of 10 December 2026 after live checks: Formula 2 was too strong at 100%.
+        // groupOpacity is the formula group's opacity as a fraction; absent means 1 (100%).
+        groupOpacity: 0.75,
         variant: 'gemini4_stratum_v2', variantVersion: '2.0.0', fileName: 'gemini4_stratum_v2.wasm',
         sha256: '819d5cb9c8f6ae3ab1084d21762c7101188063007446764ed9372f1ef6eb5899',
         // task25: both face-aware v2 formulas receive the same six-point fields.face input.
@@ -38,7 +41,7 @@ const RECIPE_COMPONENTS = Object.freeze(Object.values(FORMULA_DEFINITIONS).flatM
     formula.layers.map(layer => Object.freeze({
         ...layer, formulaId: formula.id, formulaName: formula.name,
         formulaVersion: formula.version, componentKey: `${formula.id}_${layer.output}`,
-        subfolder: formula.name, visible: formula.visible
+        subfolder: formula.name, visible: formula.visible, groupOpacity: formula.groupOpacity
     }))));
 
 module.exports = { DEFAULT_RECIPE, FORMULA_DEFINITIONS, RECIPE_COMPONENTS };

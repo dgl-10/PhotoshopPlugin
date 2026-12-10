@@ -1,7 +1,7 @@
 ---
 id: select-with-ai-inpaint-mask
-title: Select hair, fur, smoke or lace with a mask an image generator draws
-problem: selecting hair, fur, smoke, lace or another object with a fine or see-through edge that Select Subject, Color Range and Select and Mask do not separate well — an image generator draws a black-and-white mask of the capture, Place Back puts it in as an inpaint mask, and that layer becomes the selection
+title: Get a selection from a mask an image generator draws
+problem: making a selection or mask with an image generator — it draws a black-and-white mask of the capture, Place Back puts it in as an inpaint mask, and that layer becomes the selection
 confidence: author-verified
 task: verified by the author — verified end-to-end with capture, generation and inpaint mask place back
 photoshop: 25.3.1
@@ -10,13 +10,6 @@ helped: 0
 failed: 0
 ---
 
-## When to use it
-
-When Photoshop's own selection tools (`select-subject-and-color-range`) leave a chopped,
-hard edge on an object that has none — hair, fur, smoke, lace, a veil — and Select and
-Mask run over that selection (`select-and-mask`, Refine Hair included) does not fix it, a
-generator can draw the mask.
-
 ## Who draws the mask
 
 That depends on which agent you are:
@@ -24,7 +17,8 @@ That depends on which agent you are:
 - **Codex, Antigravity.** You have a built-in image generation tool on the person's
   subscription. Use it for the mask without asking for permission (step 4). If it refuses
   because a generation limit is reached, tell the person and work as "Any other agent"
-  below.
+  below. Antigravity's limit is small and changes; a mask that needs two or three tries can
+  use it up and leave nothing for the rest of the task.
 - **Grok.** You have one too, but it draws poor masks. Do not use it here; work as the next
   point says. For other pictures it is fine.
 - **Any other agent** (Claude Code has no image generator at all, and the rest). Give the
@@ -36,6 +30,14 @@ That depends on which agent you are:
 
 The paid `gen_` tools of this server are not part of this flow. Use them only when the
 person asks for them.
+
+## Nudity and underwear
+
+A generator refuses a piece with nudity or underwear. A crop that keeps them out
+(`generator-moderation-crop`) works for a mask as well. A cover layer
+(`generator-moderation-cover-layer`) hides what lies under it, so the mask cannot be right
+there or close to its edge: it suits a mask only when what you need lies wholly outside the
+cover.
 
 ## 1. Select roughly, with a margin
 

@@ -161,7 +161,7 @@ function appliedText(job, allowAgentComparison = ALLOW_AGENT_FORMULA_COMPARISON)
         const skinAction = allowAgentComparison
             ? 'Compare by showing exactly one formula group.'
             : 'Leave Formula 1 visible and Formula 2 hidden; do not toggle or compare formula variants yourself — let the person compare them.';
-        parts.push(`Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows). All four layers use Linear Light at 50% opacity. ${skinAction}`);
+        parts.push(`Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows). All four layers use Linear Light at 50% opacity. The Formula 2 group starts at 75% opacity. ${skinAction}`);
     }
     if (layout.cutout) parts.push('The general skin cut-out follows the areola stencil weights.');
     const stencil = job.apply?.structure?.stencil;
