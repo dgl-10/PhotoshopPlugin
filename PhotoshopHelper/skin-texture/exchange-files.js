@@ -21,6 +21,9 @@ const SkinExchange = require('./exchange.js');
 // The job id is "skt-" and 12 hex digits (job-manager.js).
 // Output is either standard outputs (main, pores, furrows) or recipe components (formula_1_pores, etc.).
 const OWN_NAME = /^skin-texture-v1-skt-[0-9a-f]{12}-a[0-9]{1,3}-([a-z0-9_-]+)\.sktx(\.partial)?$/;
+// Temporary areola stencil read files written by areola-read-script.js.
+const AREOLA_READ_NAME = /^skin-areola-read-[0-9a-f]{12}\.bin$/;
+const AREOLA_READ_MAGIC = 'SKAR0001';
 
 /**
  * @param {string} jobId - Job id.
@@ -135,20 +138,21 @@ function removeOwn(folder, names, { sync = false } = {}) {
 }
 
 /**
- * Remove exchange files left behind by an earlier Helper run (a crash, a quit while a write
- * was still in flight). A file is removed only when it is provably ours: its name matches
- * OWN_NAME, no live job of this run knows it, it is older than minAgeMs (a write of an
- * earlier run that was still in flight has long finished reading it by then), and a final
- * file also starts with our magic. Nothing is ever resumed from such a file.
+ * Remove exchange and stencil-read files left behind by an earlier Helper run (a crash, a quit
+ * while a write or read was still in flight). A file is removed only when it is provably ours:
+ * its name matches OWN_NAME or AREOLA_READ_NAME, no live job of this run knows it, it is older
+ * than minAgeMs, and a complete file also starts with our magic. Nothing is ever resumed from
+ * such a file, and unrelated files (such as photoshop-helper.json) are never touched.
  *
  * @param {string} folder - Data folder.
  * @param {object} options
  * @param {Set<string>} options.liveNames - Names that belong to live jobs.
  * @param {number} options.minAgeMs - Minimum age by modification time.
  * @param {() => number} [options.now] - Clock.
+ * @param {number} [options.maxMtimeMs] - Skip files modified after this timestamp (e.g. files created after Helper startup).
  * @returns {Promise<{removed: string[], kept: string[]}>}
  */
-async function sweepOrphans(folder, { liveNames, minAgeMs, now = Date.now }) {
+async function sweepOrphans(folder, { liveNames, minAgeMs, now = Date.now, maxMtimeMs = Infinity }) {
     const removed = [];
     const kept = [];
     let entries;
@@ -157,15 +161,20 @@ async function sweepOrphans(folder, { liveNames, minAgeMs, now = Date.now }) {
     } catch {
         return { removed, kept };
     }
+    const root = path.resolve(folder);
     for (const name of entries) {
-        if (!OWN_NAME.test(name)) continue;
-        const finalName = name.replace(/\.partial$/, '');
+        const isExchange = OWN_NAME.test(name);
+        const isAreolaRead = !isExchange && AREOLA_READ_NAME.test(name);
+        if (!isExchange && !isAreolaRead) continue;
+        const finalName = isExchange ? name.replace(/\.partial$/, '') : name;
         if (liveNames.has(finalName)) { kept.push(name); continue; }
-        const full = ownPath(folder, name);
+        const full = path.resolve(root, name);
+        if (path.dirname(full) !== root) { kept.push(name); continue; }
         try {
             const stat = await fsp.stat(full);
-            if (!stat.isFile() || now() - stat.mtimeMs < minAgeMs) { kept.push(name); continue; }
-            if (!name.endsWith('.partial')) {
+            if (!stat.isFile() || stat.mtimeMs > maxMtimeMs || now() - stat.mtimeMs < minAgeMs) { kept.push(name); continue; }
+            const expectedMagic = isAreolaRead ? AREOLA_READ_MAGIC : (name.endsWith('.partial') ? null : SkinExchange.magic);
+            if (expectedMagic) {
                 const handle = await fsp.open(full, 'r');
                 let magic;
                 try {
@@ -175,7 +184,7 @@ async function sweepOrphans(folder, { liveNames, minAgeMs, now = Date.now }) {
                 } finally {
                     await handle.close();
                 }
-                if (magic !== SkinExchange.magic) { kept.push(name); continue; }
+                if (magic !== expectedMagic) { kept.push(name); continue; }
             }
             await fsp.rm(full, { force: true });
             removed.push(name);
@@ -186,12 +195,34 @@ async function sweepOrphans(folder, { liveNames, minAgeMs, now = Date.now }) {
     return { removed, kept };
 }
 
+/**
+ * Sweep orphaned exchange and stencil-read files across multiple candidate plugin data folders.
+ * Missing or unreadable folders are ignored silently.
+ *
+ * @param {string[]} folders - Candidate plugin data directories.
+ * @param {object} options - Passed through to sweepOrphans.
+ * @returns {Promise<{removed: string[], kept: string[]}>}
+ */
+async function sweepOrphansInFolders(folders, options) {
+    const removed = [];
+    const kept = [];
+    for (const folder of Array.from(new Set(folders || []))) {
+        if (typeof folder !== 'string' || !folder) continue;
+        const report = await sweepOrphans(folder, options);
+        removed.push(...report.removed);
+        kept.push(...report.kept);
+    }
+    return { removed, kept };
+}
+
 module.exports = {
     OWN_NAME,
+    AREOLA_READ_NAME,
     fileNameFor,
     ownPath,
     checkDataFolder,
     publish,
     removeOwn,
-    sweepOrphans
+    sweepOrphans,
+    sweepOrphansInFolders
 };

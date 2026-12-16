@@ -108,8 +108,8 @@ test('areola request: accepted values are canonical and carry the areola groups 
     assert.deepEqual(request.fields.areolas, [{ areola: { center: [50, 50], radii: [10, 8], angleDeg: 0 } }]);
     assert.deepEqual(request.areolaMask, { layer_id: 9 });
     assert.deepEqual(request.outputs, [
-        'areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin',
-        'areola_gemini_nipple', 'areola_gemini_tubercles', 'areola_gemini_skin',
+        'areola_formula_1_nipple', 'areola_formula_1_tubercles', 'areola_formula_1_skin',
+        'areola_formula_2_nipple', 'areola_formula_2_tubercles', 'areola_formula_2_skin',
         'formula_1_pores', 'formula_1_unevenness', 'formula_2_pores', 'formula_2_furrows',
         'areola_cutout'
     ]);
@@ -250,7 +250,7 @@ test('installed build: ps_skin_texture_areola_stencil is published like in a dev
 
 test('development run without a usable private skin binary: ps_skin_texture_areola_stencil refuses with the reason', async context => {
     const original = fs.readFileSync;
-    const target = file => path.basename(String(file)) === 'fable_flecks2.wasm';
+    const target = file => path.basename(String(file)) === 'skin_formula_1.wasm';
     fs.readFileSync = (file, ...rest) => {
         if (target(file)) throw Object.assign(new Error('private binary missing'), { code: 'ENOENT' });
         return original.call(fs, file, ...rest);
@@ -266,6 +266,6 @@ test('development run without a usable private skin binary: ps_skin_texture_areo
     const answer = await service.call(STENCIL_TOOL, { task_id: taskId });
     assert.equal(answer.isError, true, answer.text);
     assert.equal(answer.json.error.code, CORE_UNAVAILABLE_CODE);
-    assert.ok(answer.json.error.message.includes('fable_flecks2.wasm'), answer.text);
+    assert.ok(answer.json.error.message.includes('skin_formula_1.wasm'), answer.text);
     assert.equal(service.fake.state.scripts.length, 0);
 });

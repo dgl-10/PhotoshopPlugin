@@ -17,6 +17,8 @@ body:
         - Drag Out
         - Send to WebHelper
         - WebHelper API generation
+        - AI agent (MCP)
+        - Skin micro-texture (experimental)
         - Place Back into Photoshop
         - Installation or first-run setup
         - Update process

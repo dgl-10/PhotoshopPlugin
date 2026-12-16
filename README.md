@@ -1,6 +1,6 @@
 # ✨ FromPS / ToPS — Free Photoshop bridge for AI inpainting workflows
 
-[![Follow on X](https://img.shields.io/badge/Follow_on_X-%23000000.svg?style=flat&logo=X&logoColor=white)](https://x.com/DGLpixels) [![YouTube Channel](https://img.shields.io/badge/YouTube_Channel-FF0000.svg?style=flat&logo=youtube&logoColor=white)](https://www.youtube.com/@FromPSToPS)
+[![Follow on X](https://img.shields.io/badge/Follow_on_X-%23000000.svg?style=flat&logo=X&logoColor=white)](https://x.com/DGLpixels) [![YouTube Channel](https://img.shields.io/badge/YouTube_Channel-FF0000.svg?style=flat&logo=youtube&logoColor=white)](https://www.youtube.com/@FromPSToPS) [![Manual](https://img.shields.io/badge/Manual-2563EB.svg?style=flat&logo=readthedocs&logoColor=white)](https://dgl-10.github.io/PhotoshopPlugin/manual/)
 
 **Move Photoshop selections, masks, and AI-generated results between Photoshop and the image tools you already use.**
 
@@ -17,7 +17,7 @@ Photoshop's built-in AI is convenient, but many artists also use external tools.
 Release packages are available on the [GitHub Releases](../../releases) page:
 
 - **Windows x64 installer** (`.exe`).
-- **macOS DMG** (`.dmg`). *Note: This is currently an unsigned build.*
+- **macOS DMG** (`.dmg`). For Apple Silicon (M1 or newer), take the file with `arm64` in its name; the other one is for Intel Macs. *Note: This is an unsigned build that is updated by hand and has not been tested by the author, who has no Mac.*
 
 ### 🪟 Windows Installation (SmartScreen)
 Because this is a source-available project without a paid corporate certificate, Windows SmartScreen may show a blue "Windows protected your PC" warning. To install safely:
@@ -27,7 +27,7 @@ Because this is a source-available project without a paid corporate certificate,
 ### 🍏 macOS Installation (Unsigned Build)
 Because the macOS build is currently unsigned, macOS Gatekeeper will block it by default with a "damaged app" or "unidentified developer" warning. To safely bypass this:
 
-1. Always download the **.dmg** file (ignore the .zip file, it is used for internal updates).
+1. Always download the **.dmg** file (ignore the .zip file, you do not need it for a manual install).
 2. Open the `.dmg` and drag the `PhotoshopHelper` app into your **Applications** folder.
 3. To open it for the first time, **Right-click** (or Control-click) the app in your Applications folder and select **Open**. Click **Open anyway** in the security prompt.
 4. *(Alternative for advanced users)* If macOS stubbornly blocks the app, open Terminal and run this command to clear the quarantine flag:
@@ -171,6 +171,7 @@ https://github.com/user-attachments/assets/4891579d-1a0f-4fa3-847f-225eda7ca1b4
 - 🗂️ **Your layers stay yours** — it works by rules written for Photoshop: tone and color on adjustment layers, original layers left intact. Every action is a separate named step in History, undone the usual way.
 - 📚 **It knows Photoshop's quirks** — a built-in knowledge base of verified recipes covers the commands AI models usually get wrong, and it updates by itself.
 - 🎯 **It can run the bridge for you** — the agent can press **Capture** and **Place Back** and generate through the providers configured in WebHelper.
+- 🧬 **Procedural skin micro-texture (experimental)** — asks the agent to add local, editable skin and areola micro-texture layers (with two formula variants side by side so you can compare and adjust opacity yourself). This feature is experimental and has been tested mostly on images of young light-skinned women; images featuring other skin tones, age groups, or men have not been tested yet, so results there may be weaker.
 - 🔌 **You hold the switch** — the agent reaches Photoshop only while **FromPS / ToPS AI…** is turned on in the panel menu, and the switch turns itself off after an hour without tasks.
 
 > [!NOTE]
@@ -186,11 +187,11 @@ Browser drag-and-drop workflows do not require API keys. API keys are only neede
 
 To make the workflow work, the plugin/helper needs access to the local file system, clipboard, localhost communication, and network/API requests for the providers or browser tools you choose.
 
-With CLI generation, PhotoshopHelper starts the CLI you installed, and the CLI sends the prompt and images to its vendor under your own account. With the AI agent, the agent's vendor receives whatever the agent reads — the document's structure, layer settings, and images of the canvas — and the agent can reach Photoshop only while **FromPS / ToPS AI…** is turned on in the panel. See [PRIVACY.md](PRIVACY.md) for details.
+With CLI generation, PhotoshopHelper starts the CLI you installed, and the CLI sends the prompt and images to its vendor under your own account. With the AI agent, the agent's vendor receives whatever the agent reads — the document's structure, layer settings, and images of the canvas — and the agent can reach Photoshop only while **FromPS / ToPS AI…** is turned on in the panel. Procedural skin texture calculation runs completely locally on your machine with zero network access — see [SECURITY.md](SECURITY.md) for how anyone can verify the compiled formula modules independently, and [PRIVACY.md](PRIVACY.md) for full privacy details.
 
 The plugin and Helper authenticate to each other with a token that PhotoshopHelper generates and delivers automatically — no setup step is required. See [SECURITY.md](SECURITY.md) for the full local access model.
 
-Support reminders are based on a local usage counter; no usage data is sent for those reminders.
+Support reminders are based on a local usage counter; no usage data is sent for those reminders. See the FAQ below ("Is it free?") for when they appear.
 
 The helper is not intended to be exposed as a public server. Keep it on localhost unless you understand the risks.
 
@@ -215,6 +216,8 @@ The helper is not intended to be exposed as a public server. Keep it on localhos
 > **Note:** The free browser drag-and-drop workflow requires **no API keys**. API keys (configured in `.env` via Settings) are only needed if you choose to use WebHelper with direct API providers.
 
 ![PhotoshopHelper running silently in the system tray.](_screenshots/01/14.png)
+
+> 📖 **Every panel button and setting, with pictures:** see the [manual](https://dgl-10.github.io/PhotoshopPlugin/manual/).
 
 ---
 
@@ -255,13 +258,13 @@ Not for the browser drag-and-drop workflow. In WebHelper you need either API key
 If you use the browser drag-and-drop, the images go to whatever website you drop them into. If you use WebHelper, the images are sent directly from your local machine to the API provider you configured, or — with CLI generation — to the vendor of the CLI you signed in to. If you connect an AI agent, its vendor receives what the agent looks at in the document. There are no middleman servers.
 
 **4. Is it free?**
-Yes. The app is free to use and the core workflow is not locked behind a payment. If you use it heavily, it may occasionally show a dismissible support reminder. A supporter key simply snoozes those reminders for a long time.
+Yes. Every feature of FromPS / ToPS is free, with no subscription and no usage limits of its own. The AI services you use with it set their own prices and limits. Reminders count your actions on your computer, and no usage data is sent online. Light use stays quiet. After regular use you see a reminder that you can close at once. If you use the tool heavily and have no supporter key, the reminder stays on top of other windows and its Close button unlocks after 15 seconds. Photoshop and agents are not blocked while it is open, and you can drag it aside. A supporter key from [Gumroad](https://dgl10.gumroad.com/l/photoshop-plugin) removes the 15-second wait and snoozes reminders for a long stretch of heavy use.
 
 **5. Is this open-source?**
-No. FromPS / ToPS is source-available for transparency and for personal/non-commercial use, but it is distributed under a NonCommercial license (CC BY-NC-SA 4.0).
+No. FromPS / ToPS is source-available for transparency under a NonCommercial license ([CC BY-NC-SA 4.0](LICENSE)), except for the four compiled skin-texture formula modules (`PhotoshopHelper/skin-texture/*.wasm`), whose source code stays private and which are licensed separately under [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt). The binary license lets you use them for free inside FromPS / ToPS (including for commercial client retouching) and explicitly allows independent security verification.
 
 **6. Can I use the *generated images* for commercial client work?**
-FromPS / ToPS does not claim rights over your outputs. Usage rights for generated or processed images depend on your rights to the input material and on the terms of the AI tool or API provider you used. The NonCommercial license restricts selling, monetizing, or commercially redistributing the *FromPS / ToPS software code itself*.
+Yes. FromPS / ToPS does not claim rights over your outputs — including images textured with the procedural skin modules. Usage rights for generated or processed images depend on your rights to the input material and on the terms of any AI tool or API provider you used. The licenses restrict the software, not your artwork: you may not sell the software, and you may not take the skin-texture formula modules out of PhotoshopHelper or use them in anything else, paid or free.
 
 **7. Do I need to configure anything for the plugin to talk to PhotoshopHelper?**
 No. PhotoshopHelper pairs itself with the plugin automatically on startup. If the panel ever reports that the Helper is "not paired," copy the token from the tray menu (Access Tokens) into the plugin's Settings dialog as a one-time fallback.
@@ -275,29 +278,25 @@ Only if you connect one yourself and turn on **FromPS / ToPS AI…** in the pane
 
 - Adobe Photoshop 2024 (v24.0.0+)
 - Windows 10/11
-- macOS support is planned as an experimental unsigned build before a fully signed/notarized release
+- macOS: a build for Apple Silicon and Intel is published. It is not signed or notarized, so macOS asks you to confirm the first launch, and updates are installed by hand: the app opens the latest release page. The author has no Mac and has not tested this build, so reports are welcome.
 - Internet connection (for AI services)
 
 ---
 
 ## 📜 License
 
-This project is source-available and free for personal and non-commercial use. It is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License](http://creativecommons.org/licenses/by-nc-sa/4.0/). 
+This project uses two licenses by component:
 
-You are free to:
-* **Share** — copy and redistribute the material in any medium or format
-* **Adapt** — remix, transform, and build upon the material
-
-Under the following terms:
-* **Attribution (BY)** — You must give appropriate credit, provide a link to the license, and indicate if changes were made.
-* **NonCommercial (NC)** — You may not use the material for commercial purposes (including selling the plugin, monetizing the code, or offering it as a paid service). 
-* **ShareAlike (SA)** — If you remix, transform, or build upon the material, you must distribute your contributions under the same license as the original.
+- **Plugin, Helper, and documentation** (`LICENSE`): source-available under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License](http://creativecommons.org/licenses/by-nc-sa/4.0/). You may use the unmodified software for personal or paid commercial creative work, and you are free to **Share** and **Adapt** the source code for non-commercial purposes under Attribution (BY), NonCommercial (NC), and ShareAlike (SA) terms. You may not sell, monetize, or commercially redistribute the software code or offer it as a paid service.
+- **Compiled skin-texture formula modules** (`PhotoshopHelper/skin-texture/*.wasm`, governed by [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt)): not open source and not covered by CC BY-NC-SA 4.0. Use them freely inside PhotoshopHelper, for yourself and for paying clients; your pictures, layers, and PSD files are yours. **Please leave them there: using these files outside PhotoshopHelper, in another app, plugin, website, or service, is not allowed, paid or free. Neither is copying or rebuilding the formulas.** If you share your own modified version of PhotoshopHelper, remove these files first; a fork you make to contribute to this project may keep them. Anyone is welcome to check that they are safe. Need something else? Ask first.
 
 **Note on Commercial Usage of Output:** 
-FromPS / ToPS does not claim rights over your outputs. The NonCommercial restriction applies to the *software code*, not to your image files. Usage rights for generated or processed images depend on your rights to the input material and on the terms of the AI tool or API provider you used.
+FromPS / ToPS does not claim rights over your outputs (including skin-textured layers and PSDs). The software restrictions apply to the *software code and binary modules*, not to your image files or client retouching work. Usage rights for AI-generated images depend on your rights to the input material and on the terms of the AI tool or API provider you used.
 
 ---
 
 ## 🤝 Contributing & Feedback
 
-Found a bug? Have an idea? Open an issue or pull request on GitHub!
+Found a bug? Have an idea? [Open an issue](https://github.com/dgl-10/PhotoshopPlugin/issues/new/choose) or send a pull request on GitHub!
+
+No GitHub account? Send your feedback through the [feedback form](https://tally.so/r/laNBkv) — no account needed. In Helper, the tray menu item **Send Feedback** offers the same form, with your Helper version and operating system filled in, and **GitHub Issues** for people who have an account. See [SUPPORT.md](SUPPORT.md) and [PRIVACY.md](PRIVACY.md) for details.

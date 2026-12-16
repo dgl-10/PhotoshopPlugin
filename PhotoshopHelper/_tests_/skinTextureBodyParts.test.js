@@ -291,12 +291,12 @@ test('guide gate: a new task needs the guide again', needsCore, async t => {
 
 // ---- 4. Small scale ----------------------------------------------------------------------------
 
-test('small scale: 1 px/mm is refused without confirmation, computed with it, 2 px/mm needs none', needsCore, async t => {
+test('small scale: 0.5 px/mm is refused without confirmation, computed with it, 0.8 px/mm needs none', needsCore, async t => {
     const harness = makeHarness(t, { document: sceneDocument() });
     const { fake } = harness;
     const taskId = await taskWithGuide(harness);
     const scriptsBefore = fake.state.scripts.length;
-    const args = { task_id: taskId, request_id: 'small', ...BASE, px_per_mm: 1, body_part: 'neck' };
+    const args = { task_id: taskId, request_id: 'small', ...BASE, px_per_mm: 0.5, body_part: 'neck' };
 
     const refusedStart = await harness.call('ps_skin_texture_start', args);
     assert.equal(refusedStart.isError, true);
@@ -314,14 +314,14 @@ test('small scale: 1 px/mm is refused without confirmation, computed with it, 2 
     const ready = await harness.waitForPhase(taskId, confirmed.json.job_id, 'ready');
     assert.equal(ready.body_part.small_scale_confirmed, true);
 
-    // Exactly 2 px/mm is not below the limit.
-    const edge = await harness.call('ps_skin_texture_start', { task_id: taskId, request_id: 'edge', ...BASE, px_per_mm: 2, body_part: 'neck', part_name: 'Neck 2' });
+    // Exactly 0.8 px/mm is not below the limit.
+    const edge = await harness.call('ps_skin_texture_start', { task_id: taskId, request_id: 'edge', ...BASE, px_per_mm: 0.8, body_part: 'neck', part_name: 'Neck 2' });
     assert.equal(edge.isError, false, edge.text);
     const edgeReady = await harness.waitForPhase(taskId, edge.json.job_id, 'ready');
     assert.equal(edgeReady.body_part.small_scale_confirmed, undefined);
 
-    // Just below 2 is refused.
-    const below = await harness.call('ps_skin_texture_start', { task_id: taskId, request_id: 'below', ...BASE, px_per_mm: 1.99, body_part: 'neck', part_name: 'Neck 3' });
+    // Just below 0.8 is refused.
+    const below = await harness.call('ps_skin_texture_start', { task_id: taskId, request_id: 'below', ...BASE, px_per_mm: 0.79, body_part: 'neck', part_name: 'Neck 3' });
     assert.equal(below.json.error.code, 'SMALL_SCALE_NOT_CONFIRMED');
 });
 
@@ -361,6 +361,7 @@ test('flow: the first part creates Skin with its folder, the second goes inside 
     assert.ok(Number.isInteger(structure.skinGroup.id));
     assert.equal(structure.mainGroup.name, `Neck [${first.jobId}] seed 1`);
     assert.match(applied.json.next_step, new RegExp(`skin_group_id: ${structure.skinGroup.id}\\b`));
+    assert.match(applied.json.next_step, /masks made by an agent are approximate/, 'the person is told to touch up the masks');
 
     // The common group: at the top of the document, no mask, Pass Through, opacity 100.
     const skin = fake.findLayerById(structure.skinGroup.id);

@@ -48,6 +48,14 @@ const SERVER_INSTRUCTIONS =
     + 'The gen_ tools are a separate thing: they generate images through paid providers and '
     + 'do not touch the Photoshop document, so they need no ps_start_task and no task id. '
     + 'Their descriptions say where the full documentation is.\n'
+    // Some clients load tool descriptions on demand or cut a long tool list short, so an
+    // agent may never see a tool built for its job (seen with Grok, and with Codex on
+    // 8 December 2026, which wrote its own noise instead of calling ps_skin_texture_).
+    + 'Tool families on this server: ps_ for the document (ps_kb_ is the knowledge base, '
+    + 'ps_skin_texture_ computes procedural skin micro-texture such as pores), from_ps_ and '
+    + 'to_ps_ capture a piece and place a result back, gen_ generate through paid providers. '
+    + 'Your client may show you only some tool descriptions or cut a long list short: before '
+    + 'you build something yourself, check whether a tool here already does it.\n'
     + 'Do not dig through Helper\'s own files — its installation and data folders, settings '
     + 'files, source code, WebHelper\'s storage in the browser — looking for information, a '
     + 'missing value or a way around a limit. Of Helper\'s files, read only the documents the '

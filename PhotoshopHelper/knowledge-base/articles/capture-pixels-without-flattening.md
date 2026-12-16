@@ -33,7 +33,7 @@ const shot = await imaging.getPixels({
 Add `layerID` to read one layer instead of the composite. `getLayerMask` reads a mask,
 `getSelection` reads the selection as grayscale.
 
-## Two things that will bite you
+## Capture and encoding pitfalls
 
 **High bit depth and wide-gamut profiles.** A 16- or 32-bit document, or one in ProPhoto,
 Adobe RGB or Display P3, comes back in a form that later steps mishandle. Force it:
@@ -58,6 +58,14 @@ const base64 = await imaging.encodeImageData({
     imageData: asRgb, format: 'image/png', base64: true
 });
 ```
+
+**White can be transparent canvas.** The composite `ps_get_image` capture uses
+`applyAlpha: true`, which [composites transparency onto white](https://developer.adobe.com/photoshop/uxp/2022/ps-reference/media/imaging#getpixels).
+In task-dfbe0f, a document containing only text looked like black type on white paper. A
+mostly black Screen texture added over it then covered the canvas because the spaces
+between the letters were transparent. Check the visible layer tree and read pixels with
+`applyAlpha: false` when you need to inspect transparency. If the effect belongs only on
+the text, clip the texture to it using the clipping-mask recipe in `adjustment-layers`.
 
 ## Release the pixels
 

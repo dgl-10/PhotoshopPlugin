@@ -1932,11 +1932,15 @@ class App {
         const dimensionsBlock = res.image
             ? `<div class="card-info-dimensions" data-result-dimensions>${escapeHtml(this.resultDimensionsText(res))}</div>`
             : '';
-        // Keep the existing parameter JSON intact below the image's measured properties.
+        // Preserve the provider text's line breaks and escape it for the Info panel.
+        const enhancedPromptBlock = res.enhanced_prompt
+            ? `<div class="card-info-enhanced-prompt"><strong>Enhanced prompt</strong><div>${escapeHtml(res.enhanced_prompt)}</div></div>`
+            : '';
+        // Keep the submitted generation parameters available below the result details.
         const paramsBlock = res.params
             ? `<pre class="card-params-json">${escapeHtml(JSON.stringify(res.params, null, 2))}</pre>`
             : '';
-        return `${fileBlock}${dimensionsBlock}${paramsBlock}`;
+        return `${fileBlock}${dimensionsBlock}${enhancedPromptBlock}${paramsBlock}`;
     }
 
     resultCard(res, index, active, isLocal) {

@@ -18,10 +18,53 @@
 
 // 2: the seed section (a random seed per task, kept for redoing parts of the same picture).
 // 3: Helper adds the rect margin itself; the agent passes a rect just around the mask.
-const GUIDE_VERSION = 3;
+// 4: each folder has its own mask. Until 13 December 2026 the guide told the agent to build one
+//    mask of all visible skin first and split it; that order came from the task29 research and
+//    was never checked in Photoshop. The pixel-exact demands on masks are gone too (a 0.5-1.5 px
+//    edge, 70% + 30% at every pixel, band widths): in 19 recorded runs a usable mask was usually
+//    there after 2-7 minutes, then agents polished it for up to 24 more with almost no change. The author's
+//    decision: agents cannot make an exact mask, the person corrects it with a brush. Masks are
+//    drawn by an image generator first (author, 13 December 2026): the same agent took 1-4 minutes
+//    for a generated mask and 11-20 for one built from pixel colours.
+const GUIDE_VERSION = 4;
 
-/** Below this scale pores are smaller than a pixel; the agent must ask the person first. */
-const DEFAULT_MIN_BODY_PX_PER_MM = 2;
+/**
+ * The smallest scale (pixels per millimetre of skin) at which a body part is computed without
+ * asking. Below it Helper refuses the start until the agent has told the person and passes the
+ * person's yes as small_scale_confirmed.
+ *
+ * What it is: a courtesy question, not a quality gate. It changes nothing in the computation:
+ * with or without the question the formulas get the same px_per_mm and draw the same layers.
+ * It applies only to requests with body_part (Face and Chest with areolas included); a face-only
+ * request without body_part and an areola-only job ("areola_v1") are never asked about.
+ *
+ * Why 0.8: the author's judgement by eye, not a step in the formulas. The shipped formulas size
+ * every pore and furrow in millimetres and average it over the pixel it falls into. Nothing is cut
+ * off at any scale: the texture just gets gradually weaker as px_per_mm drops. Around 1 px/mm one
+ * pixel covers a whole square millimetre, so single pores (about 0.05-0.25 mm) merge into a fine
+ * grain. Strength of the visible skin formula on a synthetic patch, as a share of its strength at
+ * 2 px/mm: 77% at 1.24, 68% at 1, 58% at 0.8, 55% at 0.73, 40% at 0.5.
+ *
+ * History: task31 (27 Nov 2026) used 2, taken from an unverified note of the task29 research
+ * ("details finer than 2 px are faded"), which described a retired kernel. Nobody measured it,
+ * and the author found the question annoying and wrong: on real photos at about 1.2 px/mm the
+ * texture was clearly visible. A check on 5 Dec 2026 measured the shipped skin formulas on a
+ * synthetic patch: no step at 2 px/mm; at 1.24 px/mm the visible formula keeps about 77% of its
+ * contrast at 2 px/mm, and at 1 px/mm its pores keep about half and its unevenness about 80%.
+ * The author's own before/after screenshots at 1.24 px/mm matched those numbers. The author set
+ * the limit to 1 on 5 Dec 2026. On 13 Dec 2026, in a live run at about 0.73 px/mm (a face with
+ * about 46 px between the pupils), the author saw a useless texture for the first time and set the
+ * limit to 0.8.
+ */
+const DEFAULT_MIN_BODY_PX_PER_MM = 0.8;
+
+/**
+ * Added to next_step after every write that took a new skin mask, with or without body_part, so the
+ * person learns that the mask is a starting point and not a finished one (author, 13 December 2026).
+ */
+const APPROXIMATE_MASK_NOTE = ' In your final summary tell the person that masks made by an agent are approximate and that a few '
+    + 'strokes of a brush on a folder\'s mask improve the result: black removes texture, white adds it. The places to look at '
+    + 'first are the seams where two folders overlap (the texture lies there twice), then lips, eyes and clothing.';
 
 /** Folder names: short, printable, without the brackets Helper uses for its job marker. */
 const PART_NAME_PATTERN = /^[^\[\]\u0000-\u001f\u007f]{1,40}$/;
@@ -42,8 +85,8 @@ const BODY_PARTS = Object.freeze({
     chest: Object.freeze({
         folder: 'Chest',
         covers: 'From the collarbones down to the fold under the breasts, the breasts included.',
-        cut_out: 'Clothing. Helper cuts the general texture out under the areola stencil when areola_mask is passed.',
-        notes: 'One folder for both sides: do not cut at the breastbone. Pass areola_mask (the blue/yellow stencil) here to get the areola groups and the cut-out of the general skin under them.'
+        cut_out: 'Clothing. Do not leave visible areolas/nipples untextured by only cutting them out manually: pass areola_mask and Helper adds the areola texture and cuts the general skin out under the stencil automatically.',
+        notes: 'One folder for both sides: do not cut at the breastbone. Whenever areolas or nipples are visible on the chest, texture them too — prepare or draw the blue/yellow stencil with ps_skin_texture_areola_stencil (or ask the person to paint it if unsure) and pass areola_mask here (or run recipe "areola_v1" into the same Skin group).'
     }),
     abdomen: Object.freeze({
         folder: 'Abdomen',
@@ -103,7 +146,7 @@ const NO_TEXTURE_RULES = Object.freeze({
     palms: 'Palms, the palm side of the fingers, soles and heels have ridged skin: the general texture would draw a wrong pattern there. Cut them out of the hand and foot masks; a formula of their own may come later.',
     face_features: 'Lips, eyes with the eyelid rims and eyebrows get no texture: cut them out of the Face mask.',
     genitals: 'Genitals and mucosa get no texture and stay out of every mask. Bare pubic skin may be the lower edge of Abdomen, fading towards the groin; pubic hair is cut out.',
-    areolas: 'Areolas and nipples have their own formulas and follow the blue/yellow stencil: pass areola_mask with body_part "chest", or use recipe "areola_v1" and place it into the common Skin with skin_group_id at apply.',
+    areolas: 'Areolas and nipples do not get the general skin texture, because they have their own areola formulas — when they are visible, do not simply cut them out and skip them: prepare the blue/yellow stencil with ps_skin_texture_areola_stencil and pass areola_mask with body_part "chest" (or use recipe "areola_v1" with skin_group_id at apply).',
     not_skin: 'Hair, nails, rings, clothing, sheer stockings and gloves are not skin: keep them out of every mask.'
 });
 
@@ -170,8 +213,8 @@ function normalizeBodyPart(args, { recipe, areolaRecipe, fields }, fail) {
  */
 function smallScaleRefusal(bodyPart, pxPerMm, smallScaleConfirmed, minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
     if (!bodyPart || smallScaleConfirmed || pxPerMm >= minPxPerMm) return null;
-    return `px_per_mm ${pxPerMm} is below ${minPxPerMm} px/mm: at this scale pores are smaller than a pixel and the `
-        + 'formulas fade them, so the texture may be hardly visible. Nothing was computed. Tell the person this '
+    return `px_per_mm ${pxPerMm} is below ${minPxPerMm} px/mm: at this scale single pores merge into a `
+        + 'faint grain and the texture may be too weak to be worth applying. Nothing was computed. Tell the person this '
         + `scale for "${bodyPart.name}" and ask whether to apply the texture anyway. Do not raise px_per_mm to make the `
         + 'texture visible. Only if the person says yes, call ps_skin_texture_start again with the same arguments '
         + 'and small_scale_confirmed: true.';
@@ -189,6 +232,7 @@ function buildGuide(minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
         summary: [
             'Split the visible skin into body part folders inside one common Skin group. Each folder is one ps_skin_texture_start plus one ps_skin_texture_apply: its own rect, mask and px_per_mm, and in Photoshop its own opacity.',
             'You decide the split by looking at the picture. The rules below give the reasons; they are not a fixed recipe.',
+            'An approximate mask is enough. Masks made by agents do not come out exact, however many rounds they take, and the person corrects them with a brush in seconds. What the person does notice is a missed part of the body, a hole in the skin, or texture on eyes, lips or clothing.',
             'The formulas do not distinguish body parts yet: every part gets the base skin texture now. Still pass the right body_part: it names the folder and future formulas will use it.'
         ],
         parts: Object.entries(BODY_PARTS).map(([body_part, p]) => ({ body_part, default_folder: p.folder, covers: p.covers, cut_out: p.cut_out, notes: p.notes })),
@@ -201,24 +245,23 @@ function buildGuide(minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
             'Only visible skin gets a folder. A fully hidden part gets no folder and no question. A sliver of a far side only a few pixels wide is better left out of the mask than covered with unreadable noise.',
             'Pass a rect just around the folder\'s mask. Helper itself widens it on every side by a margin of skin, so the person can widen a mask that came out too tight and still find texture under it. Do not add a margin of your own.',
             'One rect holds at most 4096 x 4096 pixels. A part that does not fit becomes two folders split at a fold, with complementary masks. Near that limit Helper reduces the margin and says so.',
-            'For the Chest folder, pass areola_mask (the blue/yellow stencil) for the areolas. The Chest folder then holds the areola groups and the cut-out. The areola-only recipe "areola_v1" can also go into the same Skin with skin_group_id.'
+            'When areolas or nipples are visible on the chest, texture them too rather than only cutting them out of the Chest mask: prepare or draw the blue/yellow stencil with ps_skin_texture_areola_stencil (or ask the person to paint it) and pass areola_mask on the Chest job so Helper adds the areola groups and cuts the general skin out underneath automatically. The areola-only recipe "areola_v1" can also go into the same Skin with skin_group_id.'
         ],
         masks: [
-            'First build one mask of all visible skin, with an outer edge as crisp as the photo\'s own edge (about 0.5-1.5 px), against the background, clothing, hair, nails and the no-texture zones.',
-            'Then split that one mask between neighbouring folders so that at every pixel their shares add up to the skin mask: 70% for one part means 30% for its neighbour. A gap leaves a smooth band, an overlap a harsher one. Where three parts meet (shoulder, neck, back) the same rule holds for all three.',
-            'Put the border into a natural fold where there is one. On smooth skin without a fold (top of the shoulder between chest and arm, the side between abdomen and back) use a shared soft band.',
-            'Band width, a first try not yet checked in Photoshop: about 8-20 mm of skin when both sides use the same px_per_mm; 3-8 mm, and not less than 3-4 px, when the scales differ. Count it in millimetres through px_per_mm, not as one pixel radius for the whole body.',
-            'Skin over skin (a hand on the belly, an arm in front of the chest, crossed legs): a hard cut along the edge of the front part, 1-2 px. The back part has a hole there and shows again in the gaps, between fingers for example. A cast shadow does not break a mask.',
+            'Have an image generator draw the masks first, one capture per body part: the knowledge base article select-with-ai-inpaint-mask. A skin mask built from pixel colours in a script took ten to twenty minutes per part in a recorded run, because skin in shadow and hair have the same colours. A generator refuses nudity and underwear: keep them out of the capture (generator-moderation-crop), or use Photoshop\'s own commands for that part. An agent without a generator finds its way in the rules returned by ps_start_task.',
+            'Each folder has its own mask. A part captured on its own gets more pixels than inside the whole figure, which matters above all for an image generator: it turns the whole capture into one mask.',
+            'Where two folders overlap, the texture lies there twice and the band looks harsher; a gap leaves a smooth band. A natural fold hides the border best.',
+            'Skin over skin (a hand on the belly, an arm in front of the chest, crossed legs): the back part ends where the front part begins. A cast shadow does not break a mask.',
             'Keep tattoos, moles and scars inside the mask; the person may weaken the texture over them.',
-            'The pattern on both sides of a seam is not guaranteed to line up, even with the same seed: look at the seams at 100% after applying.',
-            'Each folder takes its mask through mask_source, as an active selection or the pixel mask of a layer. Masks are yours to make and the person\'s to correct: when the person has edited a mask, do not re-split its neighbours yourself.'
+            'The pattern on both sides of a seam is not guaranteed to line up, even with the same seed.',
+            'Each folder takes its mask through mask_source, as an active selection or the pixel mask of a layer (apply copies the mask and leaves the source layer untouched, so remove any temporary mask layers or alpha channels you created once the folders are applied; leave the person\'s own layers and the hidden areola stencil alone). When the person has edited a mask, do not re-split its neighbours yourself.'
         ],
         scale: [
             'Give every folder its own px_per_mm, measured on a size in the same plane as that part. A limb reaching towards the camera needs its own value.',
             'Averages from the task29 research (sources not checked; use them only when nothing better is visible): pupil distance 63 mm (reliable); head from chin to crown 220-230 mm; standing height without heels about 1650 mm for women and 1770 mm for men (wrong for a sitting figure); hand from the wrist crease to the middle fingertip about 175 / 190 mm; areola diameter about 40 mm (it varies from 25 to 60 mm: a rough estimate).',
             'When your estimate may be off by more than about 30%, tell the person in one line which measure you used.',
             'Never raise px_per_mm to make the texture more visible.',
-            `Below ${minPxPerMm} px/mm (a full-length figure about 1700 px tall is about 1 px/mm) pores are smaller than a pixel and the formulas fade them. Helper refuses such a part until you have told the person and asked whether to apply it anyway; pass small_scale_confirmed: true only after the person said yes.`
+            `Below ${minPxPerMm} px/mm single pores merge into a faint grain and the texture may be too weak to be worth applying. There is no sharp step: the texture weakens gradually as the scale drops. For orientation, a full-length figure about 1700 px tall is about 1 px/mm. Helper refuses a part below ${minPxPerMm} px/mm until you have told the person and asked whether to apply it anyway; pass small_scale_confirmed: true only after the person said yes.`
         ],
         seed: [
             'The seed decides where pores and furrows lie. Never make one up. Leave params.seed out and Helper picks a random seed once per task, the same for every part of that task. It is written into the folder names, for example "Arm L [skt-...] seed 48213", and into the common group, "Skin seed 48213".',
@@ -238,18 +281,19 @@ function buildGuide(minPxPerMm = DEFAULT_MIN_BODY_PX_PER_MM) {
         ],
         workflow: [
             'Look at the picture and plan the folders: body_part, part_name, rect and px_per_mm for each.',
-            'Build the skin mask and split it into the folder masks.',
+            'Make a mask for each folder.',
             'For each folder: ps_skin_texture_start with body_part, part_name, rect, px_per_mm and the shared light (Face: fields.face; Chest with areolas: areola_mask; params.seed only as described under seed). Poll ps_skin_texture_status until ready, then ps_skin_texture_apply with mask_source. One computation runs per task at a time and only two ready results are kept, so apply each part before starting more.',
             'The first apply creates the common group ("Skin seed N") and returns its id in apply.structure.skinGroup.id. Pass it as skin_group_id to every later apply, so all parts land in the same Skin.',
-            'Look at the result with ps_get_image, the seams above all, and tell the person in one line what was estimated (scales, borders).'
+            'Look at the whole result with ps_get_image. In the final summary tell the person what was estimated (scales, borders) and that the masks are approximate and worth a few strokes of a brush: black on a folder\'s mask removes texture, white adds it, first of all along the seams between parts and around lips and eyes.'
         ],
-        certainty: 'Checked by automated tests: Helper builds the folders as described. Not yet checked in Photoshop on a full-length picture: band widths, the averages for scale, and how well masks made by an agent work.'
+        certainty: 'Checked by automated tests: Helper builds the folders as described. Not yet checked in Photoshop on a full-length picture: the averages for scale.'
     };
 }
 
 module.exports = {
     GUIDE_VERSION,
     DEFAULT_MIN_BODY_PX_PER_MM,
+    APPROXIMATE_MASK_NOTE,
     BODY_PARTS,
     NO_TEXTURE_RULES,
     NO_TEXTURE_WORDS,

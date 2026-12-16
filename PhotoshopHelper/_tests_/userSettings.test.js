@@ -5,7 +5,12 @@ const {
     getLocalApiToken,
     regenerateLocalApiToken,
     saveTokenToUserEnvironment,
-    getTokenFromUserEnvironment
+    getTokenFromUserEnvironment,
+    getWhatsNewSeenPostIds,
+    setWhatsNewSeenPostIds,
+    markWhatsNewPostsSeen,
+    isWhatsNewSilentInitialSyncPending,
+    setWhatsNewSilentInitialSyncPending
 } = require('../user-settings');
 
 test('getLocalApiToken respects PHOTOSHOP_HELPER_LOCAL_API_TOKEN environment variable', async () => {
@@ -86,5 +91,32 @@ test('saveTokenToUserEnvironment and getTokenFromUserEnvironment roundtrip on Wi
             '& { param($name) [System.Environment]::SetEnvironmentVariable($name, $null, [System.EnvironmentVariableTarget]::User) }',
             testVarName
         ], { windowsHide: true });
+    }
+});
+
+test('whatsNew seenPostIds getters, setters, and merge preserve unique post IDs', async () => {
+    const initial = await getWhatsNewSeenPostIds();
+    try {
+        await setWhatsNewSeenPostIds(['2026-12-01-a', '2026-12-01-a', '', ' 2026-12-02-b ']);
+        assert.deepEqual(await getWhatsNewSeenPostIds(), ['2026-12-01-a', '2026-12-02-b']);
+
+        const merged = await markWhatsNewPostsSeen(['2026-12-02-b', '2026-12-03-c']);
+        assert.deepEqual(merged, ['2026-12-01-a', '2026-12-02-b', '2026-12-03-c']);
+        assert.deepEqual(await getWhatsNewSeenPostIds(), ['2026-12-01-a', '2026-12-02-b', '2026-12-03-c']);
+    } finally {
+        await setWhatsNewSeenPostIds(initial);
+    }
+});
+
+test('whatsNew silentInitialSync getter and setter persist boolean state', async () => {
+    const initial = await isWhatsNewSilentInitialSyncPending();
+    try {
+        await setWhatsNewSilentInitialSyncPending(true);
+        assert.equal(await isWhatsNewSilentInitialSyncPending(), true);
+
+        await setWhatsNewSilentInitialSyncPending(false);
+        assert.equal(await isWhatsNewSilentInitialSyncPending(), false);
+    } finally {
+        await setWhatsNewSilentInitialSyncPending(initial);
     }
 });

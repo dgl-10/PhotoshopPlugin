@@ -24,8 +24,12 @@ function skinSceneSnapshot(container, ignoreCreated) {
             opacity: layer.opacity, blendMode: String(layer.blendMode),
             userMaskLinked: layer.userMaskLinked !== false,
             userMaskEnabled: layer._userMaskEnabled !== false,
-            layerMaskDensity: layer.layerMaskDensity,
-            layerMaskFeather: layer.layerMaskFeather,
+            // While a locked Background is the only layer of the document, Photoshop reports no
+            // mask density or feather for it, and 100 and 0 as soon as a second layer exists.
+            // A missing value reads as that default, or the first write into a freshly opened
+            // JPEG would always look like a changed layer.
+            layerMaskDensity: Number.isFinite(layer.layerMaskDensity) ? layer.layerMaskDensity : 100,
+            layerMaskFeather: Number.isFinite(layer.layerMaskFeather) ? layer.layerMaskFeather : 0,
             bounds: b ? { left: +b.left, top: +b.top, right: +b.right, bottom: +b.bottom } : null,
             children: skinSceneSnapshot(layer, ignoreCreated) };
     });

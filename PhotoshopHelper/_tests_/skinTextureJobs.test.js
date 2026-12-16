@@ -173,7 +173,7 @@ test('a full cycle: quick start, background computation, one exact write', async
     assert.equal(ready.core.matches_pinned, true);
     assert.ok(ready.formulas.formula_1);
     assert.ok(ready.formulas.formula_2);
-    assert.equal(ready.formulas.formula_3, undefined, 'Formula 3 (Astra) is no longer part of the recipe');
+    assert.equal(ready.formulas.formula_3, undefined, 'Formula 3 is no longer part of the recipe');
     // Provenance must remain visible after the worker has exited, for every formula.
     for (const definition of Object.values(recipeCatalog.FORMULA_DEFINITIONS)) {
         const formula = ready.formulas[definition.id];

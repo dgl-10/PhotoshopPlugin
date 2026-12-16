@@ -148,7 +148,7 @@ for (const formula of formulas) {
         const { service, call } = makeService(context, {}, { info() {}, warn() {}, error(text) { errors.push(text); } });
         assert.equal(errors.length, 1, 'one startup error');
         assert.ok(errors[0].includes(formula.fileName), errors[0]);
-        assert.match(errors[0], /not kept in git/);
+        assert.match(errors[0], /Reinstall PhotoshopHelper or restore the pinned/);
         for (const name of SKIN_TOOLS) assert.ok(service.tools.list().some(tool => tool.name === name));
         const started = await call('ps_start_task', { intent: 'add skin texture' });
         const taskId = started.text.match(/(task-[a-f0-9]+)/)[1];

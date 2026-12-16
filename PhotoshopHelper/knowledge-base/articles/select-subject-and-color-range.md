@@ -15,6 +15,7 @@ failed: 0
 | Select Subject | `autoCutout` | `sampleAllLayers` (bool). **Unavailable when the active layer is hidden** — the menu item is disabled, and a script gets "The command “Select Subject” is not currently available". Make a visible layer active first |
 | Color Range | `colorRange` | `fuzziness`, `minimum` / `maximum` as `labColor`, `colorModel: 0` |
 
-When these leave a hard, chopped edge on hair, fur, smoke or lace, refine the selection
-with Select and Mask (`select-and-mask`). When that is not enough, an image generator can
-draw the mask instead: `select-with-ai-inpaint-mask`.
+Select Subject takes the whole subject, hair and clothes included, and Color Range takes
+everything of that colour. For a part of the subject, such as skin, hair or one garment, a
+mask drawn by an image generator is the way to try first: `select-with-ai-inpaint-mask`.
+Select and Mask (`select-and-mask`) refines a hard, chopped edge on hair, fur, smoke or lace.

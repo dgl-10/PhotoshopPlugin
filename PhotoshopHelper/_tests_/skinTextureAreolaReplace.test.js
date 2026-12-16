@@ -437,13 +437,13 @@ test('replace: areolas redone in place after the person corrected the stencil an
     // The person looks at the result: corrects the stencil, hides Formula 1 and shows Formula 2,
     // changes some opacities, and puts a note above the group.
     stencil.pixels = paintShapes(CORRECTED_SIDES);
-    const [fable, gemini] = old.layers.filter(layer => layer.kind === 'group');
-    assert.deepEqual([fable.name, gemini.name], ['Areola Formula 1', 'Areola Formula 2']);
-    fable.visible = false;
-    gemini.visible = true;
-    gemini.opacity = 40;
-    gemini.layers[0].opacity = 30;
-    fable.layers[2].visible = false;
+    const [formula1, formula2] = old.layers.filter(layer => layer.kind === 'group');
+    assert.deepEqual([formula1.name, formula2.name], ['Areola Formula 1', 'Areola Formula 2']);
+    formula1.visible = false;
+    formula2.visible = true;
+    formula2.opacity = 40;
+    formula2.layers[0].opacity = 30;
+    formula1.layers[2].visible = false;
     old.opacity = 70;
     const note = await addStencil(fake, { name: 'Note' });
     // A Face Map the person added stays. The overwrite does not treat it as a reason to
@@ -497,14 +497,14 @@ test('replace: areolas redone in place after the person corrected the stencil an
     assert.deepEqual(structure.stencil, { id: stencil.id, name: stencil.name, inGroup: fresh.id, visible: false });
 
     // What the person chose is still on the same layers, not copied onto new ones.
-    const [freshFable, freshGemini] = fresh.layers.filter(layer => layer.kind === 'group');
-    assert.deepEqual([freshFable.name, freshGemini.name], ['Areola Formula 1', 'Areola Formula 2']);
-    assert.equal(freshFable.visible, false);
-    assert.equal(freshGemini.visible, true);
-    assert.equal(freshGemini.opacity, 40);
-    assert.equal(freshGemini.layers[0].opacity, 30);
-    assert.equal(freshFable.layers[2].visible, false);
-    assert.equal(freshFable.layers[0].visible, true, 'a layer the person did not touch stays as it is');
+    const [freshFormula1, freshFormula2] = fresh.layers.filter(layer => layer.kind === 'group');
+    assert.deepEqual([freshFormula1.name, freshFormula2.name], ['Areola Formula 1', 'Areola Formula 2']);
+    assert.equal(freshFormula1.visible, false);
+    assert.equal(freshFormula2.visible, true);
+    assert.equal(freshFormula2.opacity, 40);
+    assert.equal(freshFormula2.layers[0].opacity, 30);
+    assert.equal(freshFormula1.layers[2].visible, false);
+    assert.equal(freshFormula1.layers[0].visible, true, 'a layer the person did not touch stays as it is');
     assert.equal(fresh.opacity, 70);
     assert.equal(structure.replaced.carried, null, 'settings are not copied: the layers are the old ones');
     assert.deepEqual(structure.subgroups.map(item => item.visible), [false, true], 'the answer reports the visibility that is on the groups');
@@ -523,16 +523,16 @@ test('replace: areolas redone in place after the person corrected the stencil an
     assert.match(applied.json.next_step, /Their visibility is what the person had chosen; leave it as it is/);
     assert.doesNotMatch(applied.json.next_step, /Leave "Areola Formula \d" visible and the other areola group hidden/);
     const status = await harness.call('ps_skin_texture_status', { task_id: taskId, job_id: jobId });
-    assert.deepEqual(status.json.areolas.variants.map(variant => variant.visible), [freshFable.visible, freshGemini.visible]);
+    assert.deepEqual(status.json.areolas.variants.map(variant => variant.visible), [freshFormula1.visible, freshFormula2.visible]);
     assert.deepEqual(status.json.areolas.variants.map(variant => variant.visible), [false, true]);
 
     // The new texture follows the corrected stencil, not the first one.
     const newBounds = alphaBounds(stencil.pixels);
     assert.notDeepEqual(newBounds, alphaBounds(paintShapes(FIRST_SIDES)));
-    for (const layer of [...freshFable.layers, ...freshGemini.layers]) {
+    for (const layer of [...freshFormula1.layers, ...freshFormula2.layers]) {
         assert.deepEqual(layer.bounds, { left: newBounds.x, top: newBounds.y, right: newBounds.x + newBounds.width, bottom: newBounds.y + newBounds.height });
     }
-    assert.notDeepEqual(freshFable.layers[0].bounds, oldBounds, 'a region that is not the old one');
+    assert.notDeepEqual(freshFormula1.layers[0].bounds, oldBounds, 'a region that is not the old one');
     const paint = stencil.pixels;
     let drawn = 0;
     for (const [key, { header, payload }] of captured) {
@@ -849,7 +849,7 @@ test('replace: a seed the agent names is used, and the group is still replaced',
     assert.equal(fresh, old);
     assert.equal(fresh.name, `Areolas [${firstJobId}] seed 7`);
     assert.notEqual(checksum(nipple.pixels.data), beforePixels, 'the pixels are the new computation');
-    const exchange = captured.get('areola_fable_nipple');
+    const exchange = captured.get('areola_formula_1_nipple');
     assert.ok(exchange, 'the seed 9 job published its own nipple file');
     assert.equal(nipple.pixels.data.length, exchange.payload.length * 4);
     for (let k = 0; k < exchange.payload.length; k++) {
@@ -1034,10 +1034,10 @@ test('replace: anything of the person\'s at any depth stays put while the formul
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const [fable, gemini] = old.layers.filter(layer => layer.kind === 'group');
-    const dodge = await addStencil(fake, { name: 'My dodge', parent: gemini });
+    const [formula1, formula2] = old.layers.filter(layer => layer.kind === 'group');
+    const dodge = await addStencil(fake, { name: 'My dodge', parent: formula2 });
     const nested = await fake.doc.createLayerGroup({ name: 'Nested group' });
-    await nested.move(fable, fake.constants.ElementPlacement.PLACEINSIDE);
+    await nested.move(formula1, fake.constants.ElementPlacement.PLACEINSIDE);
     // A pixel layer that only wears a formula group's name is not that group. The real
     // formula group is still unique, so the overwrite proceeds and this layer stays.
     const direct = await addStencil(fake, { name: 'Areola Formula 2', parent: old });
@@ -1057,15 +1057,15 @@ test('replace: anything of the person\'s at any depth stays put while the formul
     assert.equal(fake.findLayerById(old.id), old);
     assert.equal(old.visible, true);
     assert.equal(old.name, nameBefore, 'the group is not renamed to explain a delete that did not happen');
-    assert.equal(dodge.parent, gemini, 'the person\'s layer is where it was');
-    assert.equal(nested.parent, fable);
+    assert.equal(dodge.parent, formula2, 'the person\'s layer is where it was');
+    assert.equal(nested.parent, formula1);
     assert.equal(direct.parent, old);
     assert.deepEqual(old.layers.map(layer => layer.id), order);
     assert.equal(fake.doc.layers.filter(layer => layer.name.startsWith('Areolas [')).length, 1);
     assert.doesNotMatch(applied.json.next_step, /layers Helper did not write/);
     assert.match(applied.json.next_step, /were not deleted or moved/);
     const region = alphaBounds(stencil.pixels);
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple' && !layer.layers);
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple' && !layer.layers);
     assert.deepEqual(nipple.bounds, { left: region.x, top: region.y, right: region.x + region.width, bottom: region.y + region.height });
 });
 
@@ -1073,11 +1073,11 @@ test('replace: a group named Nipple does not make the pixel Nipple ambiguous', r
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const gemini = old.layers.filter(layer => layer.kind === 'group')[1];
-    const pixel = gemini.layers.find(layer => layer.name === 'Nipple' && !layer.layers);
+    const formula2 = old.layers.filter(layer => layer.kind === 'group')[1];
+    const pixel = formula2.layers.find(layer => layer.name === 'Nipple' && !layer.layers);
     const pixelId = pixel.id;
     const folder = await fake.doc.createLayerGroup({ name: 'Nipple' });
-    await folder.move(gemini, fake.constants.ElementPlacement.PLACEINSIDE);
+    await folder.move(formula2, fake.constants.ElementPlacement.PLACEINSIDE);
     const nameBefore = old.name;
     stencil.pixels = paintShapes(CORRECTED_SIDES);
     const { jobId } = await startReady(harness, taskId, stencil.id);
@@ -1090,7 +1090,7 @@ test('replace: a group named Nipple does not make the pixel Nipple ambiguous', r
     assert.equal(replaced.hidden, false);
     assert.equal(old.visible, true);
     assert.equal(old.name, nameBefore);
-    assert.equal(folder.parent, gemini, 'the group that only shares the name stays');
+    assert.equal(folder.parent, formula2, 'the group that only shares the name stays');
     assert.equal(fake.findLayerById(pixelId), pixel);
     const region = alphaBounds(stencil.pixels);
     assert.deepEqual(pixel.bounds, { left: region.x, top: region.y, right: region.x + region.width, bottom: region.y + region.height });
@@ -1101,11 +1101,11 @@ test('replace: two pixel layers named Nipple are ambiguous, so the old group is 
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const gemini = old.layers.filter(layer => layer.kind === 'group')[1];
+    const formula2 = old.layers.filter(layer => layer.kind === 'group')[1];
     // Author's requirement of 3 December 2026: the person's layer is never deleted, whatever its name.
     // Two pixel layers of the formula's name: which one to overwrite is unknown, so this redo
     // falls back to a new group and keeps the old one.
-    const mine = await addStencil(fake, { name: 'Nipple', parent: gemini });
+    const mine = await addStencil(fake, { name: 'Nipple', parent: formula2 });
     mine.opacity = 100;
     stencil.pixels = paintShapes(CORRECTED_SIDES);
     const { jobId } = await startReady(harness, taskId, stencil.id);
@@ -1126,8 +1126,8 @@ test('replace: two pixel layers named Nipple are ambiguous, so the old group is 
     // new Nipple keeps Helper's own opacity instead of taking the person's 100 %.
     const fresh = fake.findLayerById(applied.json.apply.structure.mainGroup.id);
     assert.notEqual(fresh.id, old.id);
-    const freshGemini = fresh.layers.find(layer => layer.name === 'Areola Formula 2');
-    assert.equal(freshGemini.layers.find(layer => layer.name === 'Nipple').opacity, 50);
+    const freshFormula2 = fresh.layers.find(layer => layer.name === 'Areola Formula 2');
+    assert.equal(freshFormula2.layers.find(layer => layer.name === 'Nipple').opacity, 50);
 });
 
 test('replace: a second Face Map does not stop an areola overwrite', run, async t => {
@@ -1167,7 +1167,7 @@ test('replace: a skin redo after the person swapped the formulas reports the vis
     const { stencil, taskId, group: old } = await firstSkinWrite(harness);
     const groups = old.layers.filter(layer => layer.kind === 'group');
     const byName = name => groups.find(group => group.name === name);
-    // Show Formula 2 instead of Formula 1, show Gemini instead of Fable, and change an opacity.
+    // Show Formula 2 instead of Formula 1, show Areola Formula 2 instead of Areola Formula 1, and change an opacity.
     byName('Formula 1').visible = false;
     byName('Formula 2').visible = true;
     byName('Formula 2').opacity = 65;
@@ -1190,7 +1190,7 @@ test('replace: a skin redo after the person swapped the formulas reports the vis
     assert.doesNotMatch(text, /50% opacity/);
     // The status says the same, from the answer of the write.
     const status = await harness.call('ps_skin_texture_status', { task_id: taskId, job_id: jobId });
-    assert.deepEqual(status.json.areolas.variants.map(variant => [variant.label, variant.visible]), [['Fable', false], ['Gemini', true]]);
+    assert.deepEqual(status.json.areolas.variants.map(variant => [variant.label, variant.visible]), [['Areola Formula 1', false], ['Areola Formula 2', true]]);
 });
 
 test('replace: the density and feather of the old mask carry over instead of refusing', run, async t => {
@@ -1464,9 +1464,9 @@ test('replace: an areola redo keeps a linked user mask, the person\'s settings a
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const [fable, gemini] = old.layers.filter(layer => layer.kind === 'group');
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple');
-    const tubercles = fable.layers.find(layer => layer.name === 'Areola Tubercles');
+    const [formula1, formula2] = old.layers.filter(layer => layer.kind === 'group');
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple');
+    const tubercles = formula1.layers.find(layer => layer.name === 'Areola Tubercles');
     // The rectangle of the texture will change with the corrected stencil. Photoshop 25.3.1
     // rejects that write while the user mask is linked, so the script has to unlink it for
     // the write and then put the original link back. The mask pixels themselves stay.
@@ -1488,11 +1488,11 @@ test('replace: an areola redo keeps a linked user mask, the person\'s settings a
     tubercles.mask = { width: maskWidth, height: maskHeight, data: tubercleMask.slice(), bounds: { left: 40, top: 70, right: 60, bottom: 84 }, outside: 255 };
     tubercles.userMaskLinked = false;
     tubercles.opacity = 44;
-    fable.visible = false;
-    gemini.opacity = 40;
+    formula1.visible = false;
+    formula2.opacity = 40;
     old.opacity = 70;
     const minePixels = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
-    const mine = await addStencil(fake, { name: 'My retouch', parent: fable, pixels: { left: 5, top: 6, width: 2, height: 2, data: minePixels } });
+    const mine = await addStencil(fake, { name: 'My retouch', parent: formula1, pixels: { left: 5, top: 6, width: 2, height: 2, data: minePixels } });
     const order = support.snapshotLayerTree(fake.doc.layers);
     const pixelsBefore = checksum(nipple.pixels.data);
     const maskBefore = checksum(nipple.mask.data);
@@ -1531,7 +1531,7 @@ test('replace: an areola redo keeps a linked user mask, the person\'s settings a
     assert.equal(nipple.pixels.data.length, nipple.pixels.width * nipple.pixels.height * 4, 'the buffer is the new rectangle, not the union with the old one');
     assert.notEqual(checksum(nipple.pixels.data), pixelsBefore);
     assert.equal(checksum(mine.pixels.data), checksum(minePixels));
-    assert.equal(mine.parent, fable);
+    assert.equal(mine.parent, formula1);
     assert.equal(fake.state.historySteps.length, stepsBefore + 1);
     assert.match(applied.json.next_step, /user masks on those layers were left as they were/);
     const linkWrites = fake.state.userMaskLinkWrites.length;
@@ -1553,9 +1553,9 @@ test('replace: a failure after some areola layers were overwritten restores the 
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument({ historyAvailable: true }) });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const fable = old.layers.find(layer => layer.name === 'Areola Formula 1');
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple');
-    const tubercles = fable.layers.find(layer => layer.name === 'Areola Tubercles');
+    const formula1 = old.layers.find(layer => layer.name === 'Areola Formula 1');
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple');
+    const tubercles = formula1.layers.find(layer => layer.name === 'Areola Tubercles');
     const maskData = new Uint8Array(12);
     for (let i = 0; i < maskData.length; i++) maskData[i] = 20 + i * 3;
     const maskBounds = { left: 30, top: 40, right: 34, bottom: 43 };
@@ -1567,9 +1567,9 @@ test('replace: a failure after some areola layers were overwritten restores the 
     nipple.opacity = 27;
     nipple.fillOpacity = 63;
     nipple.blendMode = 'multiply';
-    fable.opacity = 80;
+    formula1.opacity = 80;
     const minePixels = Uint8Array.from([8, 7, 6, 5, 4, 3, 2, 1, 1, 2, 3, 4, 5, 6, 7, 8]);
-    const mine = await addStencil(fake, { name: 'My retouch', parent: fable, pixels: { left: 2, top: 3, width: 2, height: 2, data: minePixels } });
+    const mine = await addStencil(fake, { name: 'My retouch', parent: formula1, pixels: { left: 2, top: 3, width: 2, height: 2, data: minePixels } });
     stencil.pixels = paintShapes(CORRECTED_SIDES);
     const corrected = alphaBounds(stencil.pixels);
     const correctedBounds = { left: corrected.x, top: corrected.y, right: corrected.x + corrected.width, bottom: corrected.y + corrected.height };
@@ -1614,9 +1614,9 @@ test('replace: a failure after some areola layers were overwritten restores the 
     assert.equal(nipple.opacity, 27);
     assert.equal(nipple.fillOpacity, 63);
     assert.equal(nipple.blendMode, 'multiply');
-    assert.equal(fable.opacity, 80);
+    assert.equal(formula1.opacity, 80);
     assert.equal(checksum(mine.pixels.data), checksum(minePixels));
-    assert.equal(mine.parent, fable);
+    assert.equal(mine.parent, formula1);
     assert.equal(fake.state.historySteps.length, stepsBefore, 'the restored script does not keep a history step in this fake');
     assert.equal(fake.state.imageDataDisposed, fake.state.imageDataCreated, 'image data opened by the failed write is disposed');
 });
@@ -1629,8 +1629,8 @@ test('replace: an areola redo with an explicit mask_source and no group mask is 
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
     assert.equal(old.mask, null, 'a standalone Areolas group is written without a mask');
-    const fable = old.layers.find(layer => layer.name === 'Areola Formula 1');
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple');
+    const formula1 = old.layers.find(layer => layer.name === 'Areola Formula 1');
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple');
     const pixelsBefore = checksum(nipple.pixels.data);
     stencil.pixels = paintShapes(CORRECTED_SIDES);
     const { jobId } = await startReady(harness, taskId, stencil.id);
@@ -1719,8 +1719,8 @@ test('replace: skin_group_id on an areola redo names the parent it already has a
     assert.equal(written.json.phase, 'applied', written.text);
     const old = fake.findLayerById(written.json.apply.structure.mainGroup.id);
     assert.equal(old.parent, skin);
-    const fable = old.layers.find(layer => layer.name === 'Areola Formula 1');
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple');
+    const formula1 = old.layers.find(layer => layer.name === 'Areola Formula 1');
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple');
     const pixelsBefore = checksum(nipple.pixels.data);
     const siblingsBefore = skin.layers.map(layer => layer.id);
     const oldIndex = skin.layers.indexOf(old);
@@ -1778,10 +1778,10 @@ test('replace: a same-rectangle areola failure with no history reports the pixel
     const harness = makeHarness(t, { limits: PATIENT, document: sceneDocument() });
     const { fake } = harness;
     const { stencil, taskId, group: old } = await firstAreolaWrite(harness);
-    const fable = old.layers.find(layer => layer.name === 'Areola Formula 1');
-    const nipple = fable.layers.find(layer => layer.name === 'Nipple');
-    const tubercles = fable.layers.find(layer => layer.name === 'Areola Tubercles');
-    const areolaSkin = fable.layers.find(layer => layer.name === 'Areola Skin');
+    const formula1 = old.layers.find(layer => layer.name === 'Areola Formula 1');
+    const nipple = formula1.layers.find(layer => layer.name === 'Nipple');
+    const tubercles = formula1.layers.find(layer => layer.name === 'Areola Tubercles');
+    const areolaSkin = formula1.layers.find(layer => layer.name === 'Areola Skin');
     const nippleBefore = checksum(nipple.pixels.data);
     const tuberclesBefore = checksum(tubercles.pixels.data);
     const skinBefore = checksum(areolaSkin.pixels.data);

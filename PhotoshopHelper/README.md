@@ -10,7 +10,7 @@
 - **Pro Drag & Drop:** Drag a single file or a group of files from Photoshop directly into a browser or file explorer.
 - **WebHelper UI:** A local SPA (`http://localhost:18345/webhelper`) for working with neural networks (Grok, FLUX, Seedream, Civitai).
 - **CLI Generation:** Native image generation through an AI CLI already installed and signed in on the machine (OpenAI Codex, SpaceXAI Grok, Google Antigravity), on the person's own subscription and without an image API key. Configured in **AI Agents & CLI Settings...** in the tray menu.
-- **AI Agent for Photoshop (MCP):** An MCP server at `http://127.0.0.1:18345/mcp` that lets the AI agent the person already uses read and change the open Photoshop document and generate images through the configured providers. Any agent application on this computer that supports MCP servers works — a terminal CLI, a desktop app, or an IDE extension (Claude Code, Codex, Grok, Antigravity, and others).
+- **AI Agent for Photoshop (MCP):** An MCP server at `http://127.0.0.1:18345/mcp` that lets the AI agent the person already uses read and change the open Photoshop document, apply experimental local procedural skin and areola micro-texture (`ps_skin_texture_*`), and generate images through the configured providers. Any agent application on this computer that supports MCP servers works — a terminal CLI, a desktop app, or an IDE extension (Claude Code, Codex, Grok, Antigravity, and others).
 
 ---
 
@@ -106,7 +106,7 @@ WebHelper works from its own page without any setup.
 - See [Local_Generation_API.md](Local_Generation_API.md) for the complete request schema, polling flow, authentication, and examples.
 
 ### 🤖 AI Agent (MCP)
-- 🔑 `POST /mcp` — MCP server (Streamable HTTP, JSON-RPC 2.0) for AI agents. Publishes the document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge base tools (`ps_kb_`), and the generation tools (`gen_`). Registered in an agent under the name `photoshop-helper`.
+- 🔑 `POST /mcp` — MCP server (Streamable HTTP, JSON-RPC 2.0) for AI agents. Publishes the document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge base tools (`ps_kb_`), the experimental procedural skin micro-texture tools (`ps_skin_texture_*`), and the generation tools (`gen_`). Registered in an agent under the name `photoshop-helper`.
 - 🔌 `GET /api/agent/state` — Connection and task state shown by the plugin's FromPS / ToPS AI line.
 - 🔌 `POST /api/agent/stop` — Close the active agent task.
 - 🔌 `GET /api/agent/mcp-setup` — Registration commands for Claude Code, Codex, Grok, and Antigravity, plus a text any agent can follow to register the server itself.
@@ -129,6 +129,7 @@ PhotoshopHelper/
 │   ├── task-session.js               # Document-bound task session coordinator and timeout tracking
 │   ├── mcp-setup.js                  # MCP registration commands and setup text for agents
 │   ├── mcp-tools.js                  # Core Photoshop document MCP tools (ps_* commands)
+│   ├── skin-texture-tools.js         # MCP tools for experimental skin & areola micro-texture (ps_skin_texture_*)
 │   ├── combine-tools.js              # Aggregates document (ps_*) and generation (gen_*) tool layers
 │   ├── gen-tools.js                  # MCP tools for image generation (gen_* commands)
 │   ├── journal.js                    # Diagnostic logger for MCP tool calls and results
@@ -157,6 +158,7 @@ PhotoshopHelper/
 ├── knowledge-base/                   # Author knowledge base for the agent (downloaded by installed Helpers from main)
 │   ├── rules.md                      # Rules handed to the agent at ps_start_task
 │   └── articles/                     # One verified recipe per article
+├── skin-texture/                     # Procedural skin & areola micro-texture (workers, Wasm runtime, pinned *.wasm binaries)
 ├── setup/                            # Initial configuration and setup wizard
 │   ├── config-paths.js               # Logic for locating configuration files
 │   ├── first-run-wizard.html         # First run configuration UI
@@ -185,7 +187,23 @@ PhotoshopHelper/
 ├── Prompt_Providers_Configuration.md # LLM prompt for generating new provider configurations
 ├── Providers_Configuration_Guide.md  # Detailed guide for provider and API configuration
 ├── Local_Generation_API.md           # File-path-based localhost automation API guide
-├── donation-manager.js               # Manages usage tracking and donation prompts
+├── donation-manager.js               # Manages usage tracking and support reminders
+├── feedback/                         # Feedback form link, and the "What's New" feed window (update/new-post triggers or tray menu)
+│   ├── feedback-link.js              # Builds the feedback form address (Helper version and OS only) and the GitHub Issues address; opens them in the browser
+│   ├── feedback-menu.js              # The tray item "Send Feedback" with its two choices
+│   ├── html-sanitizer.js             # Pure-JS allowlist HTML sanitizer, HTTPS link validator, and whats-new-media:// URL builder
+│   ├── news-updater.js               # GitHub Git Trees catalog sync (SHA cache, eager top-3) and lazy page loader into userData/news/
+│   ├── whats-new-content.js          # Reads, validates, sorts, and resolves carousel/inline images and whats-new-media:// paths
+│   ├── whats-new-logic.js            # Startup update-flag rules, fresh-install handling, unread tray state, and activity-tick deferral
+│   ├── whats-new-window.js           # Window controller, whats-new-media:// protocol handler, IPC, and __whatsNewDevCheck switch
+│   ├── whats-new-preload.js          # Preload bridge (init, lazy load, validated external links, feedback/close/checkbox actions)
+│   ├── whats-new.html                # Window page (Spectre.css); strict CSP with no inline scripts or network access
+│   ├── whats-new-renderer.js         # Renderer UI: post cards, interactive carousel + lightbox, lazy scroll loader, and safe DOM rendering
+│   ├── whats-new.css                 # Layout only; colors, fonts, borders, and components come from Spectre
+│   ├── spectre.min.css               # Local copy of Spectre.css 0.5.9 (MIT), same framework as the other windows
+│   ├── spectre-icons.min.css         # Local copy of the Spectre icons (MIT)
+│   └── LICENSE-SPECTRE.txt           # License of the Spectre copies
+├── news/                             # Source-only "What's New" posts (<post-id>/post.json, content.html, optional images; excluded from packaged builds)
 ├── auto-start.js                     # Cross-platform login item and startup configuration manager (Windows / macOS)
 ├── updater.js                        # Update service: GitHub release checks, tray notifications, and version sync
 ├── drag-window.html                  # Overlay window for Drag & Drop to browser
@@ -233,6 +251,8 @@ PhotoshopHelper/
   **AI Agent for Photoshop → Check for Knowledge Base Updates**), like the provider catalog.
   Articles and marks written by agents are kept separately in `knowledge-base.user` in the
   data folder and are never uploaded. Development runs read the project folder directly.
+- **What's New Feed:** Source posts live in `PhotoshopHelper/news/` (`<post-id>/post.json`, `content.html`, and optional images), while `show-whats-new-on-update` in `package.json` controls whether an app update opens the window automatically. Development runs (`npm start`) read `PhotoshopHelper/news/` directly from disk; packaged builds exclude `news/` (`!news/**`), sync the catalog and top 3 newest posts via the GitHub Git Trees API using a SHA manifest into `userData/news/` (silently absorbing the first successful sync after a fresh install, or awaiting the coalesced sync if an update or manual open sees an empty cache), and lazy-load older batches of 3 on demand. The window runs under strict CSP (`default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' whats-new-media:`), sanitizes HTML with a pure-JS allowlist, and serves post images through a traversal-locked `whats-new-media://` protocol.
+- **Skin Texture Engine (Experimental):** `skin-texture/` runs four pinned, zero-import WebAssembly modules (`skin_formula_1.wasm`, `skin_formula_2.wasm`, `areola_formula_1.wasm`, `areola_formula_2.wasm`) sequentially inside disposable Node `worker_threads` workers unpacked via Electron `asarUnpack` (`resources/app.asar.unpacked/skin-texture/`). SHA-256 digests and zero host imports are enforced at load time; exchange files (`skin-texture-v1-*.sktx` and `skin-areola-read-*.bin`) live only in the plugin's local `PluginData` directory during an operation, and stale leftovers are swept on startup. See [SECURITY.md](../SECURITY.md#procedural-skin-texture-modules-webassembly) for verification commands.
 
 ---
 
@@ -259,4 +279,4 @@ Settings dialog as a one-time manual fallback.
 
 ## 📝 License
 
-This project is licensed under the CC BY-NC-SA 4.0 License.
+Source code and documentation are licensed under CC BY-NC-SA 4.0 ([../LICENSE](../LICENSE)), except the four compiled WebAssembly modules in `skin-texture/*.wasm`, which are governed by [../LICENSE-SKIN-TEXTURE.txt](../LICENSE-SKIN-TEXTURE.txt).

@@ -11,6 +11,7 @@ Describe the workflow problem and the change made.
 - [ ] WebHelper
 - [ ] CLI integration (AI Agents & CLI Settings, CLI generation)
 - [ ] AI agent (MCP server, agent tools, FromPS / ToPS AI line, AI Assist window)
+- [ ] Skin micro-texture (experimental)
 - [ ] Knowledge base
 - [ ] Provider configuration
 - [ ] Setup / updater / packaging

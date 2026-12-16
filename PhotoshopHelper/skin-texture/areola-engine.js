@@ -11,6 +11,7 @@
  */
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
+const { resolveUnpackedPath } = require('./unpacked-path');
 const { createHash } = require('node:crypto');
 const { AREOLA_DEFINITIONS, CUTOUT_OUTPUT } = require('./areola-definitions');
 const { placeWeights, stencilCutout } = require('./areola-stencil');
@@ -21,7 +22,7 @@ const CUTOUT_VERSION = 1;
 
 /** Wait for one variant's result, then for its worker to end, before the next one starts. */
 async function computeVariant(variantId, request, meta, mask, postProgress) {
-    const worker = new Worker(path.join(__dirname, 'areola-worker.js'), { workerData: { variantId, request, meta, mask } });
+    const worker = new Worker(resolveUnpackedPath(path.join(__dirname, 'areola-worker.js')), { workerData: { variantId, request, meta, mask } });
     try {
         return await new Promise((resolve, reject) => {
             let answered = false;

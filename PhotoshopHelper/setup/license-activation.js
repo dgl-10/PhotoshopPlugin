@@ -10,6 +10,8 @@ function openLicenseActivationWindow(isReminder = false, isHardcore = false, loc
     if (activationWindow && !activationWindow.isDestroyed()) {
         if (isHardcore) {
             isCloseLocked = true;
+            // A normal reminder may still be open at its smaller height
+            activationWindow.setSize(600, 560);
             activationWindow.setAlwaysOnTop(true);
             activationWindow.webContents.send('activation-init', {
                 donationIsAlive: false,
@@ -26,7 +28,7 @@ function openLicenseActivationWindow(isReminder = false, isHardcore = false, loc
 
     activationWindow = new BrowserWindow({
         width: 600,
-        height: 500,
+        height: isHardcore ? 560 : 500, // The 15-second text needs 560 px to fit without a scrollbar; the normal text fits in 500
         resizable: false,
         title: 'PhotoshopHelper — Support & Donation',
         center: true,
@@ -204,6 +206,16 @@ ipcMain.on('activation-buy', () => {
     }
 });
 
+/**
+ * Check whether the Support & Donation window is currently open.
+ *
+ * @returns {boolean}
+ */
+function isLicenseActivationWindowOpen() {
+    return Boolean(activationWindow && !activationWindow.isDestroyed());
+}
+
 module.exports = {
-    openLicenseActivationWindow
+    openLicenseActivationWindow,
+    isLicenseActivationWindowOpen
 };

@@ -18,7 +18,7 @@ try {
     const formula = FORMULA_DEFINITIONS[formulaId];
     if (!formula) throw new Error(`Unknown formulaId: ${formulaId}`);
     const core = runtime.getWasmCoreIdentity().formulas.find(item => item.formulaId === formulaId);
-    // Fable produces the shared map alongside its relief. Other formulas remain
+    // Formula 1 produces the shared map alongside its relief. Other formulas remain
     // consumers of their own requests, including when a future version supports a map.
     const wantsFaceMap = formulaId === 'formula_1' && Boolean(request.fields && request.fields.face);
     const result = runtime.executeWasm(formulaId, wantsFaceMap ? { ...request, includeFaceMap: true } : request);
@@ -46,7 +46,7 @@ try {
         transfer.push(bytes.buffer);
     }
     if (wantsFaceMap) {
-        // Hand Photoshop the actual numeric map Fable used. Keep render pixels out of the
+        // Hand Photoshop the actual numeric map Formula 1 used. Keep render pixels out of the
         // inter-process payload so its size stays bounded even in large documents.
         const numeric = result.faceMap;
         faceMap.decode(numeric, meta.document);

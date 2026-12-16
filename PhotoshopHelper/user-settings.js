@@ -41,9 +41,25 @@ const storePromise = import('electron-store').then(StoreModule => {
             // Set once the first MCP agent starts a task. Until then AI Assist shows how to
             // connect an agent; afterwards those instructions stay folded away.
             agentSeen: false,
+            // Tracks how many distinct tasks have applied experimental skin/areola texture,
+            // and whether the notice has been shown for both skin and areolas.
+            skinTextureNotice: {
+                tasks: 0,
+                skinShown: false,
+                areolasShown: false
+            },
             // Size and position of the AI Assist window in Helper, so it reopens where the
             // person left it. Null until the window has been closed at least once.
             assistWindowBounds: null,
+            // The "what's new" window: the last Helper version it was handled for, the
+            // person's choice "Don't open this window automatically", seen post IDs, and
+            // whether a fresh install still needs its first successful sync absorbed silently.
+            whatsNew: {
+                lastSeenVersion: null,
+                dontOpenAutomatically: false,
+                seenPostIds: [],
+                silentInitialSync: false
+            },
             // Per-CLI configuration for the four supported command-line agents.
             // enabled:        whether this CLI is selected for use by the agent system.
             // nativeImageGen: whether this CLI supports native (built-in) image generation.
@@ -301,6 +317,38 @@ async function markAgentSeen() {
 }
 
 /**
+ * Read the persisted experimental skin-texture notice counter state.
+ *
+ * @returns {Promise<{tasks: number, skinShown: boolean, areolasShown: boolean}>}
+ */
+async function getSkinTextureNoticeState() {
+    const store = await storePromise;
+    const raw = store.get('skinTextureNotice');
+    const tasks = Number.isInteger(raw && raw.tasks) && raw.tasks >= 0 ? raw.tasks : 0;
+    return {
+        tasks,
+        skinShown: Boolean(raw && raw.skinShown),
+        areolasShown: Boolean(raw && raw.areolasShown)
+    };
+}
+
+/**
+ * Persist the experimental skin-texture notice counter state.
+ *
+ * @param {{tasks: number, skinShown: boolean, areolasShown: boolean}} next
+ * @returns {Promise<void>}
+ */
+async function saveSkinTextureNoticeState(next) {
+    const store = await storePromise;
+    const tasks = Number.isInteger(next && next.tasks) && next.tasks >= 0 ? next.tasks : 0;
+    store.set('skinTextureNotice', {
+        tasks,
+        skinShown: Boolean(next && next.skinShown),
+        areolasShown: Boolean(next && next.areolasShown)
+    });
+}
+
+/**
  * Read the last size and position of the AI Assist window.
  *
  * @returns {Promise<{x: number, y: number, width: number, height: number}|null>}
@@ -319,6 +367,127 @@ async function getAssistWindowBounds() {
 async function setAssistWindowBounds(bounds) {
     const store = await storePromise;
     store.set('assistWindowBounds', bounds);
+}
+
+/**
+ * Read the last Helper version whose "what's new" window was handled.
+ *
+ * @returns {Promise<string|null>} The version, or null if none was recorded.
+ */
+async function getWhatsNewSeenVersion() {
+    const store = await storePromise;
+    const value = store.get('whatsNew.lastSeenVersion');
+    return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/**
+ * Remember the Helper version whose "what's new" window was handled.
+ *
+ * @param {string} version - Version of the running Helper.
+ * @returns {Promise<void>}
+ */
+async function setWhatsNewSeenVersion(version) {
+    const store = await storePromise;
+    store.set('whatsNew.lastSeenVersion', version);
+}
+
+/**
+ * Whether the person asked the "what's new" window not to open by itself.
+ *
+ * @returns {Promise<boolean>}
+ */
+async function isWhatsNewAutoOpenDisabled() {
+    const store = await storePromise;
+    return store.get('whatsNew.dontOpenAutomatically') === true;
+}
+
+/**
+ * Save the checkbox "Don't open this window automatically".
+ *
+ * @param {boolean} disabled - true to stop the automatic opening, false to bring it back.
+ * @returns {Promise<void>}
+ */
+async function setWhatsNewAutoOpenDisabled(disabled) {
+    const store = await storePromise;
+    store.set('whatsNew.dontOpenAutomatically', disabled === true);
+}
+
+/**
+ * Normalize a list of post IDs into unique non-empty strings.
+ *
+ * @param {unknown} postIds
+ * @returns {string[]}
+ */
+function normalizePostIds(postIds) {
+    if (!Array.isArray(postIds)) return [];
+    const unique = new Set();
+    for (const id of postIds) {
+        if (typeof id === 'string') {
+            const trimmed = id.trim();
+            if (trimmed) unique.add(trimmed);
+        }
+    }
+    return [...unique];
+}
+
+/**
+ * Read the list of "What's New" post IDs already seen by the user.
+ *
+ * @returns {Promise<string[]>}
+ */
+async function getWhatsNewSeenPostIds() {
+    const store = await storePromise;
+    return normalizePostIds(store.get('whatsNew.seenPostIds'));
+}
+
+/**
+ * Overwrite the stored list of seen "What's New" post IDs.
+ *
+ * @param {string[]} postIds
+ * @returns {Promise<void>}
+ */
+async function setWhatsNewSeenPostIds(postIds) {
+    const store = await storePromise;
+    store.set('whatsNew.seenPostIds', normalizePostIds(postIds));
+}
+
+/**
+ * Merge newly seen post IDs into the persisted list without dropping older ones.
+ *
+ * @param {string[]} postIds
+ * @returns {Promise<string[]>} Updated list of seen post IDs.
+ */
+async function markWhatsNewPostsSeen(postIds) {
+    const incoming = normalizePostIds(postIds);
+    const store = await storePromise;
+    const existing = normalizePostIds(store.get('whatsNew.seenPostIds'));
+    const merged = [...new Set([...existing, ...incoming])];
+    if (merged.length !== existing.length) {
+        store.set('whatsNew.seenPostIds', merged);
+    }
+    return merged;
+}
+
+/**
+ * Whether a fresh install still needs to absorb its first successful remote
+ * "What's New" sync silently without marking initial posts as unread.
+ *
+ * @returns {Promise<boolean>}
+ */
+async function isWhatsNewSilentInitialSyncPending() {
+    const store = await storePromise;
+    return store.get('whatsNew.silentInitialSync') === true;
+}
+
+/**
+ * Persist whether the next successful "What's New" remote sync should settle silently.
+ *
+ * @param {boolean} pending
+ * @returns {Promise<void>}
+ */
+async function setWhatsNewSilentInitialSyncPending(pending) {
+    const store = await storePromise;
+    store.set('whatsNew.silentInitialSync', Boolean(pending));
 }
 
 /**
@@ -504,8 +673,20 @@ module.exports = {
     setAgentJournalEnabled,
     isAgentSeen,
     markAgentSeen,
+    getSkinTextureNoticeState,
+    saveSkinTextureNoticeState,
     getAssistWindowBounds,
     setAssistWindowBounds,
+    getWhatsNewSeenVersion,
+    setWhatsNewSeenVersion,
+    isWhatsNewAutoOpenDisabled,
+    setWhatsNewAutoOpenDisabled,
+    getWhatsNewSeenPostIds,
+    markWhatsNewPostsSeen,
+    isWhatsNewSilentInitialSyncPending,
+    setWhatsNewSilentInitialSyncPending,
+    // Exported for testing only:
+    setWhatsNewSeenPostIds,
     // CLI settings
     getCliSettings,
     setCliEnabled,

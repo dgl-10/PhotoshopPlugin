@@ -1,6 +1,6 @@
 # FromPS / ToPS — A Bridge for Free AI Inpainting Without API Keys (Technical review)
 
-**FromPS / ToPS** is a plugin for Adobe Photoshop 2024 (Windows) that automates repetitive workflows when using web-based AI services (Midjourney, Gemini, ChatGPT, Leonardo, and others) for Inpainting tasks — filling in or replacing areas of an image.
+**FromPS / ToPS** is a plugin for Adobe Photoshop 2024 (Windows; an unsigned macOS build is also published) that automates repetitive workflows when using web-based AI services (Midjourney, Gemini, ChatGPT, Leonardo, and others) for Inpainting tasks — filling in or replacing areas of an image.
 
 Most AI plugins for Photoshop require an embedded API key and charge a fee for every individual generation. This project solves that problem: it lets you use any AI service through a browser interface (for free or via your existing web subscription), acting as a convenient automation bridge for routine copy-and-paste operations.
 
@@ -51,12 +51,13 @@ Most AI plugins for Photoshop require an embedded API key and charge a fee for e
 - The agent reaches Photoshop through the plugin's **FromPS / ToPS AI** line: a WebSocket channel (`ws://127.0.0.1:18346`) that opens only when the person turns the line on from the panel menu, and closes itself after an hour without tasks (`PHOTOSHOP_HELPER_AGENT_LINE_IDLE_MINUTES` changes this)
 - The AI Assist window (Helper tray → **AI Agent for Photoshop → AI Assist...**) shows the connection, the running task with its steps, the agent's final report, and the setup instructions
 - A knowledge base of verified Photoshop recipes is handed to the agent through the `ps_kb_` tools. Helper downloads the author's articles from the repository's `main` branch, so changes reach installed copies without a release; articles written by agents stay in the person's own data folder
+- Procedural skin micro-texture (experimental, `ps_skin_texture_*` tools) computes local face, body-part, and areola micro-relief layers via four import-free WebAssembly modules (`PhotoshopHelper/skin-texture/*.wasm`) running in disposable Node `worker_threads` and writing non-destructive Linear Light layers back through the plugin's `PluginData` exchange folder
 
 ## 🚀 Installation & Setup
 
 ### Requirements
 - Adobe Photoshop 2024 (version 24.0.0 or higher)
-- Windows
+- Windows (an unsigned macOS build is also published; the author has no Mac and has not tested it)
 - [Adobe UXP Developer Tools](https://developer.adobe.com/photoshop/uxp/devtool/) (installed via Adobe Creative Cloud)
 - Optional, for CLI generation: at least one of OpenAI Codex (`codex`), SpaceXAI Grok (`grok`), or Google Antigravity (`agy`), installed on `PATH` and signed in
 - Optional, for the AI agent: any agent application on the same computer that supports MCP servers (terminal CLI, desktop app, or IDE extension)
@@ -111,7 +112,7 @@ Most AI plugins for Photoshop require an embedded API key and charge a fee for e
 4. In WebHelper choose **CLI Native Image Generator** and pick the CLI in its **CLI provider** field. A run can take several minutes; **Show CLI window** lets you watch it
 
 ### Connecting an AI agent (MCP)
-1. Helper tray menu → **Access Tokens → Save Token to User Environment...** (stores `PHOTOSHOP_HELPER_LOCAL_API_TOKEN` for your user account)
+1. Helper tray menu → **Access Tokens → Save Token to User Environment...** (Windows: stores `PHOTOSHOP_HELPER_LOCAL_API_TOKEN` for your user account; on macOS that command only shows a note, so choose **Copy Local API Token** and export the variable in your shell profile)
 2. Helper tray menu → **AI Agent for Photoshop → AI Assist...** → copy the setup text once: either **Any agent: paste into its chat** (the agent adds the server to its own settings) or the terminal command for your agent
 3. In the FromPS / ToPS panel menu choose **FromPS / ToPS AI...** to turn on the line at the bottom of the panel
 4. Restart the agent so it loads the tools, then ask it to work on the active Photoshop document. The AI Assist window offers a starter prompt
@@ -181,7 +182,23 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
     ├── Prompt_Providers_Configuration.md # LLM prompt for generating new provider configurations
     ├── Providers_Configuration_Guide.md  # Detailed guide for configuring providers and APIs
     ├── README.md                         # PhotoshopHelper documentation and technical overview
-    ├── donation-manager.js               # Manages usage tracking and donation prompts
+    ├── donation-manager.js               # Manages usage tracking and support reminders
+    ├── feedback/                         # Feedback form link, and the "What's New" feed window (update/new-post triggers or tray menu)
+    │   ├── feedback-link.js              # Builds the feedback form address (Helper version and OS only) and the GitHub Issues address; opens them in the browser
+    │   ├── feedback-menu.js              # The tray item "Send Feedback" with its two choices
+    │   ├── html-sanitizer.js             # Pure-JS allowlist HTML sanitizer, HTTPS link validator, and whats-new-media:// URL builder
+    │   ├── news-updater.js               # GitHub Git Trees catalog sync (SHA cache, eager top-3) and lazy page loader into userData/news/
+    │   ├── whats-new-content.js          # Reads, validates, sorts, and resolves carousel/inline images and whats-new-media:// paths
+    │   ├── whats-new-logic.js            # Startup update-flag rules, fresh-install handling, unread tray state, and activity-tick deferral
+    │   ├── whats-new-window.js           # Window controller, whats-new-media:// protocol handler, IPC, and __whatsNewDevCheck switch
+    │   ├── whats-new-preload.js          # Preload bridge (init, lazy load, validated external links, feedback/close/checkbox actions)
+    │   ├── whats-new.html                # Window page (Spectre.css); strict CSP with no inline scripts or network access
+    │   ├── whats-new-renderer.js         # Renderer UI: post cards, interactive carousel + lightbox, lazy scroll loader, and safe DOM rendering
+    │   ├── whats-new.css                 # Layout only; colors, fonts, borders, and components come from Spectre
+    │   ├── spectre.min.css               # Local copy of Spectre.css 0.5.9 (MIT), same framework as the other windows
+    │   ├── spectre-icons.min.css         # Local copy of the Spectre icons (MIT)
+    │   └── LICENSE-SPECTRE.txt           # License of the Spectre copies
+    ├── news/                             # Source-only "What's New" posts (YYYY-MM-DD-<slug>/post.json, content.html, images) and README.md guide (excluded from packaged builds via !news/**)
     ├── auto-start.js                     # Cross-platform login item and startup configuration manager (Windows / macOS)
     ├── updater.js                        # Update service: GitHub release checks, tray notifications, and version sync
     ├── drag-window.html                  # Overlay window for the Drag & Drop files-to-browser feature
@@ -207,6 +224,7 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
     │   ├── task-session.js               # Document-bound task session coordinator and timeout tracking
     │   ├── mcp-setup.js                  # MCP registration commands and setup text for agents
     │   ├── mcp-tools.js                  # Core Photoshop document MCP tools (ps_* commands)
+    │   ├── skin-texture-tools.js         # MCP tool definitions and handlers for procedural skin micro-texture (ps_skin_texture_*)
     │   ├── combine-tools.js              # Aggregates document (ps_*) and generation (gen_*) tool layers
     │   ├── gen-tools.js                  # MCP tools for image generation (gen_* commands)
     │   ├── journal.js                    # Diagnostic logger for MCP tool calls and results
@@ -235,6 +253,7 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
     ├── knowledge-base/                   # Author knowledge base for the agent (downloaded by installed Helpers from main)
     │   ├── rules.md                      # Rules handed to the agent at ps_start_task
     │   └── articles/                     # One verified recipe per article
+    ├── skin-texture/                     # Procedural skin & areola micro-texture subsystem (workers, Wasm host, pinned *.wasm binaries)
     ├── setup/                            # Initial configuration and setup wizard
     │   ├── config-paths.js               # Logic for locating configuration files
     │   ├── first-run-wizard.html         # First run configuration UI
@@ -338,10 +357,11 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18345/mcp' -Headers $heade
 
 The tool list is built from two layers merged by `agent/combine-tools.js`:
 
-- `agent/mcp-tools.js` — document tools (`ps_`, `from_ps_`, `to_ps_`) and the knowledge
-  base tools (`ps_kb_`). Every call except `ps_start_task` requires the task id it
-  returns; a document tool is sent to the plugin over the WebSocket channel
-  (`ws-bridge.js` in Helper, `modules/ws-bridge.js` and `modules/command-handlers.js`
+- `agent/mcp-tools.js` — document tools (`ps_`, `from_ps_`, `to_ps_`), the knowledge
+  base tools (`ps_kb_`), and the procedural skin texture tools (`ps_skin_texture_*` via
+  `agent/skin-texture-tools.js` and `skin-texture/`). Every call except `ps_start_task`
+  requires the task id it returns; a document tool is sent to the plugin over the WebSocket
+  channel (`ws-bridge.js` in Helper, `modules/ws-bridge.js` and `modules/command-handlers.js`
   in the plugin) and fails with a readable message when the **FromPS / ToPS AI** line is
   off.
 - `agent/gen-tools.js` — generation tools (`gen_`) over the same generation service as
@@ -356,10 +376,12 @@ The plugin channel listens on `ws://127.0.0.1:18346` and accepts a socket only a
 presents the plugin token. It is opened by the plugin, never by Helper, and only while
 the line is on.
 
-Development runs (`npm start`) differ from installed builds in where agent data lives:
+Development runs (`npm start`) differ from installed builds in where agent and feed data live:
 
 - the knowledge base is read directly from `PhotoshopHelper/knowledge-base/` instead of
   the copy downloaded from GitHub, so article edits are picked up without a download;
+- the "What's New" feed is read directly from `PhotoshopHelper/news/` instead of syncing
+  from GitHub into `userData/news/`, so post edits show up immediately during local preview;
 - the journal of MCP calls (`agent-journal/`) is always written; in installed builds it
   is off by default;
 - articles written by agents go to `knowledge-base.user/`, and CLI model lists are cached
@@ -398,7 +420,14 @@ None of them starts Photoshop, a real CLI, or a paid provider.
 Suites that cover the MCP server and the agent: `mcpServer`, `agentTools`, `genTools`,
 `agentService`, `agentTaskSession`, `agentKnowledgeBase`, `kbUpdater`, `wsBridge`,
 `batchPlayWatch`, `agentLineSource`. Suites that cover the CLI integration:
-`agentCliRunner`, `cliImageProvider`, `cliModelsCache`, `cliTranscript`.
+`agentCliRunner`, `cliImageProvider`, `cliModelsCache`, `cliTranscript`. Suites that cover
+procedural skin micro-texture, Wasm integrity/equivalence, areola stencils, body-part folders,
+and packaged release wiring: the `skinTexture*` test files (`skinTextureCore`, `skinTextureJobs`,
+`skinTextureMcp`, `skinTextureRecipes`, `skinTextureWasmEquivalence`, `skinTextureAreolas*`,
+`skinTextureBodyParts`, `skinTextureSeed`, `skinTextureRectMargin`, `skinTexture16BitMask`,
+`skinTextureInDevelopment`, `skinTextureRelease`).
+
+Suites that cover the "What's New" feed, sanitizer, updater, triggering rules, and feedback links: `htmlSanitizer`, `newsUpdater`, `releaseNotes`, `whatsNewContent`, `whatsNewLogic`, `whatsNewWindowSource`, `feedbackLink`, `feedbackMenu`.
 
 `_tests_/localGenerationApi.test.js` starts an isolated Express server with a mocked
 generator. It validates direct generation inputs, polling states, absolute-path
@@ -429,25 +458,26 @@ are documented in `PhotoshopHelper/Providers_Configuration_Guide.md` under
    3. Open Adobe UXP Developer Tools, load the plugin from the `_PluginToCCX` directory, and select "Package..." to build the CCX.
    4. Rename the generated package to `plugin.ccx` and move it to the root of the workspace.
 2. Revalidate `PhotoshopHelper/providers.template.json` and review `PhotoshopHelper/knowledge-base/`. Installed Helpers download both from the `main` branch, so whatever is merged into `main` reaches every installed copy, including older Helper versions, without waiting for the installer.
-3. Update the version number in `PhotoshopHelper/package.json`.
+3. Update the version number and `"show-whats-new-on-update"` (`true` to show the "What's New" window once after updating, or `false` to update silently while still recording `lastSeenVersion`) in `PhotoshopHelper/package.json`. Add any release post as a folder under `PhotoshopHelper/news/YYYY-MM-DD-<slug>/` (for example `2026-12-15-release-1-4-0/`) containing `post.json` (`title`, `date` matching the folder's `YYYY-MM-DD-` prefix, optional `tag`, optional boolean `notify` defaulting to `true`, optional `images`), `content.html` (HTML body fragment), and optional images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`). Packaged builds exclude `PhotoshopHelper/news/` (`"!news/**"` in `PhotoshopHelper/package.json`), fetch the catalog and 3 newest posts from `main` into `userData/news/` on startup/12h checks (or await the coalesced sync if an update/manual open sees an empty cache), silently absorb the first successful sync after a fresh install (`whatsNew.silentInitialSync`), and lazy-load older posts on demand. See [PhotoshopHelper/news/README.md](PhotoshopHelper/news/README.md) for full authoring rules, sanitizer constraints, and feature-branch remote testing instructions. To preview the window from sources, set `__whatsNewDevCheck` to `1` in `PhotoshopHelper/feedback/whats-new-window.js` and run `npm start`; set it back to `0` before building the installer.
 4. Update the changelog and documentation:
    1. Add release information and a summary of changes to `CHANGELOG.md`.
    2. Review and update all relevant `.md` files (such as `README.md`, `DEVELOPMENT.md`, `SECURITY.md`, `PRIVACY.md`, `SUPPORT.md`, `CONTRIBUTING.md`, `PhotoshopHelper/README.md`, `PhotoshopHelper/Providers_Configuration_Guide.md`, `PhotoshopHelper/Local_Generation_API.md`) if new features, configurations, or changes require updates. `Local_Generation_API.md` and `Providers_Configuration_Guide.md` ship with the installer and are read by agents through the `gen_` tools.
    3. Review and update the two GitHub Pages in the `docs` folder (`docs/index.html` and `docs/manual/index.html`) if UI features, user guides, or manual instructions need adjustments.
-5. Build the application installer using one of the following methods:
+5. Verify the skin-texture `.wasm` modules before building: run `npm test` inside `PhotoshopHelper` to confirm all four `.wasm` files exist, match their pinned SHA-256 checksums, and declare `0` WebAssembly imports; if any `.wasm` file was replaced or renamed, update its SHA-256 in `SECURITY.md` (and filenames in `LICENSE`, `LICENSE-SKIN-TEXTURE.txt`, and `PhotoshopHelper/skin-texture/NOTICE.txt`, if changed).
+6. Build the application installer using one of the following methods:
    - **Method A: Local Build (Windows only)**
      1. Run `npm run dist:win` in PowerShell with admin rights.
-     2. The installer will be created in the `PhotoshopHelper/dist` folder as `PhotoshopHelper Setup [version].exe`.
+     2. The installer will be created in the `PhotoshopHelper/dist` folder as `PhotoshopHelper Setup [version].exe`. (Note: `electron-builder` unpacks `skin-texture/**/*` into `app.asar.unpacked/` so `worker_threads` and `.wasm` reads work in packaged builds, and excludes `!dist/**` so builds with an external output directory do not pick up stale `PhotoshopHelper/dist` files.)
    - **Method B: GitHub Actions Build (Auto-Update via GitHub Releases)**
      1. Commit and push your changes to the repository.
-     2. Go to the **Actions** tab on GitHub, select the **Build App Binaries** workflow, click "Run workflow" and enter the new version number.
+     2. Go to the **Actions** tab on GitHub, select the **Build App Binaries** workflow, click "Run workflow" and enter the new version number. The workflow verifies the four pinned `.wasm` hashes and zero-import constraint, builds Windows and macOS installers, and generates cryptographic build provenance attestations (`actions/attest-build-provenance`).
      3. Once the workflow completes, go to the **Releases** section on your GitHub repository page.
-     4. You will find a new **Draft** release created automatically (containing the installers and `latest.yml` files). 
-     5. Edit the draft, add any release notes (you can use the AI assistant's `/generate-release-notes` skill to generate them), and click **Publish release**. As soon as it's published, the auto-updater in the app will detect the new version.
-6. Post-release (Update GitHub Pages):
+     4. You will find a new **Draft** release created automatically (containing the installers and `latest.yml` files).
+     5. Edit the draft, add any release notes (you can use the AI assistant's `/generate-release-notes` skill to generate them), and click **Publish release**. With **Immutable releases** enabled in repository Settings, the published tag and assets cannot be altered later. As soon as it's published, the auto-updater in the app will detect the new version.
+7. Post-release (Update GitHub Pages):
    1. Update `APP_VERSION` at the top of `docs/script.js` to match the newly published version so the GitHub Pages download links and displayed version point to the live release.
    2. Commit and push the changes to update GitHub Pages.
 
 ## 📜 License
 
-This project is licensed under the CC BY-NC-SA 4.0 License.
+Source code and documentation are licensed under the CC BY-NC-SA 4.0 License ([LICENSE](LICENSE)), except the four compiled WebAssembly modules in `PhotoshopHelper/skin-texture/*.wasm`, which are closed-source proprietary binaries licensed under [LICENSE-SKIN-TEXTURE.txt](LICENSE-SKIN-TEXTURE.txt).

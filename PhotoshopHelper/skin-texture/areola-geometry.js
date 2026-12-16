@@ -17,7 +17,7 @@
 /** At most this many areolas per request: the tool contract accepts one or two records. */
 const MAX_AREOLAS = 2;
 
-/** Default nipple radius as a share of the long half-axis (the Fable variant's own default). */
+/** Default nipple radius as a share of the long half-axis (Areola Formula 1's own default). */
 const DEFAULT_NIPPLE_SHARE = 0.3;
 
 /** A stable refusal code is separate from the explanation shown to the agent. */

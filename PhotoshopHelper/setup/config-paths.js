@@ -22,6 +22,9 @@ const path = require('node:path');
  * The knowledge base is downloaded from the repository into downloadedKnowledgeBasePath
  * (a folder, not a file). In development it is null: the agent reads the local
  * knowledge-base/ folder from the project directory instead.
+ *
+ * What's New posts are downloaded from the repository into downloadedNewsPath (a folder).
+ * In development it is null: Helper reads the local news/ folder directly.
  */
 function getConfigPaths() {
     if (app && app.isPackaged) {
@@ -39,6 +42,8 @@ function getConfigPaths() {
             // Folder where the downloaded author knowledge base is stored (mirrors the
             // knowledge-base/ directory from the repository main branch).
             downloadedKnowledgeBasePath: path.join(userDataPath, 'knowledge-base'),
+            // Folder where downloaded "What's New" posts and cache metadata are stored.
+            downloadedNewsPath:          path.join(userDataPath, 'news'),
             // Folder where cached CLI model lists are stored (14-day TTL).
             cliModelsCachePath:          path.join(userDataPath, 'cli-models-cache')
         };
@@ -55,6 +60,8 @@ function getConfigPaths() {
         resourcesPath:               devRoot,
         // null signals "no download in dev mode": agent reads local knowledge-base/ directly
         downloadedKnowledgeBasePath: null,
+        // null signals "no download in dev mode": What's New reads local news/ directly
+        downloadedNewsPath:          null,
         // Development reads/writes to project directory cli-models-cache/
         cliModelsCachePath:          path.join(devRoot, 'cli-models-cache')
     };

@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 
 const { waitForApiResult, downloadAndSaveImages, makeRequest } = require('./apiGeneratorResultsGetter');
 const { detectMimeTypeFromBase64 } = require('./imageUtils');
+const { findEnhancedPrompt } = require('./generation-prompts');
 const { loadProvidersCatalog } = require('./providers-catalog');
 const { resolveTemplate } = require('./templateEngine');
 const { resolveWebhelperFile } = require('./webhelper-storage');
@@ -590,6 +591,10 @@ async function generate(taskOrId, providerIdOrObject, num_images, aspect_ratio, 
         });
     }
 
+    // The WebHelper prompt control can map to a provider-specific parameter name.
+    const promptParameter = provider.parameters?.find(parameter => parameter.alias === 'prompt');
+    const originalPrompt = context[promptParameter?.name ?? 'prompt'];
+
     // Bind the current task directory once so all source, mask, and reference paths
     // use the same browser/local resolution rules.
     const resolveFilePath = imagePath => resolveImageFilePath(imagePath, tempDir);
@@ -809,31 +814,32 @@ async function generate(taskOrId, providerIdOrObject, num_images, aspect_ratio, 
             const downloadPromise = downloadAndSaveImages(
                 imageStrings, imagesConfig, downloadHeaders, tempDir, `${taskLabel}_${i}`, fileSuffix, finalData
             ).then(results => {
+                // Every image from this request shares the same provider responses.
+                let isResultsAreIdentical = apiResult === finalData;
+                if (!isResultsAreIdentical) {
+                    try {
+                        isResultsAreIdentical = JSON.stringify(apiResult) === JSON.stringify(finalData);
+                    } catch {
+                        isResultsAreIdentical = false;
+                    }
+                }
+
+                const logData = {
+                    provider: providerId,
+                    //model: requestContext.model || undefined,
+                    url: currentUrl,
+                    request: currentBody,
+                    ...(isResultsAreIdentical
+                        ? { response: apiResult }
+                        : { response_initial: apiResult, response_final: finalData })
+                };
+                // Use the in-memory sidecar data so Info also works if writing the log fails.
+                const enhancedPrompt = findEnhancedPrompt(logData, originalPrompt);
+
                 for (const result of results) {
                     if (result.status === 'done' && result.image) {
+                        if (enhancedPrompt) result.enhanced_prompt = enhancedPrompt;
                         const imagePath = resolveWebhelperFile(tempDir, result.image);
-                        let isResultsAreIdentical = apiResult === result.final_response;
-                        if (!isResultsAreIdentical) {
-                            try {
-                                isResultsAreIdentical = JSON.stringify(apiResult) === JSON.stringify(result.final_response);
-                            } catch {
-                                isResultsAreIdentical = false;
-                            }
-                        }
-
-                        const logData = {
-                            provider: providerId,
-                            //model: requestContext.model || undefined,
-                            url: currentUrl,
-                            request: currentBody,
-                            ...(isResultsAreIdentical
-                                ? { response: apiResult }
-                                : {
-                                    response_initial: apiResult,
-                                    response_final: result.final_response
-                                })
-                        };
-
                         if (!imagePath) {
                             console.error('[RequestBuilder] Failed to locate generated image for JSON log:', result.image);
                         } else {

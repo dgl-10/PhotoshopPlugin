@@ -39,14 +39,14 @@ const FACE_SCALE_TOLERANCE = 0.25;
  * The face map sizes its zones by the face points alone; px_per_mm sizes only the skin's
  * elements. A large disagreement means misplaced points (a guessed hidden eye, a wrong chin)
  * or a wrong px_per_mm, and it is better said before apply. All formulas share one face fit;
- * Fable reports it under fields.faces, Gemini under gemini4_stratum.fits.
+ * Formula 1 reports it under fields.faces, Formula 2 under skin_formula_2.fits.
  */
 function faceScaleNotes(job) {
     for (const formula of Object.values(catalog.FORMULA_DEFINITIONS)) {
         const params = job.coreParams && job.coreParams[formula.id];
         const diagnostics = (job.stats && job.stats[formula.id] && job.stats[formula.id].diagnostics) || {};
         const fits = (diagnostics.fields && diagnostics.fields.faces)
-            || (diagnostics.gemini4_stratum && diagnostics.gemini4_stratum.fits);
+            || (diagnostics.skin_formula_2 && diagnostics.skin_formula_2.fits);
         if (!params || !(params.pxPerMm > 0) || !Array.isArray(fits) || !fits.length) continue;
         return fits.flatMap((fit, index) => {
             const implied = fit && fit.impliedPxPerMm;

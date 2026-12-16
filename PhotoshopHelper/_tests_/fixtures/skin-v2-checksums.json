@@ -3,24 +3,24 @@
   "formulas": [
     {
       "id": "formula_1",
-      "variant": "fable_flecks_v2",
-      "fileName": "fable_flecks2.wasm",
+      "variant": "skin_formula_1",
+      "fileName": "skin_formula_1.wasm",
       "version": "2.0.0",
-      "sha256": "1c62615bfd94decceabd025561c4967645e05905f8ff12b0b36bb1cba17d12ad",
+      "sha256": "b1cb703eb7c097a32eb667a1f78690971ac20b9aceb18364797d25eb8bf814d5",
       "layers": {
-        "formula_1_pores": "flecks_pores",
-        "formula_1_unevenness": "flecks_unevenness"
+        "formula_1_pores": "pores",
+        "formula_1_unevenness": "unevenness"
       }
     },
     {
       "id": "formula_2",
-      "variant": "gemini4_stratum_v2",
-      "fileName": "gemini4_stratum_v2.wasm",
+      "variant": "skin_formula_2",
+      "fileName": "skin_formula_2.wasm",
       "version": "2.0.0",
-      "sha256": "819d5cb9c8f6ae3ab1084d21762c7101188063007446764ed9372f1ef6eb5899",
+      "sha256": "82a137f1d15f44b950582ed02adc27d482111236eb72a179b63629d0da06d9eb",
       "layers": {
-        "formula_2_pores": "gemini4_stratum_pores",
-        "formula_2_furrows": "gemini4_stratum_furrows"
+        "formula_2_pores": "pores",
+        "formula_2_furrows": "furrows"
       }
     }
   ],

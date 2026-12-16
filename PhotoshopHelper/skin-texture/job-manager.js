@@ -75,6 +75,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
+const { resolveUnpackedPath } = require('./unpacked-path');
 const adapter = require('./core-adapter');
 const exchangeFiles = require('./exchange-files');
 const scripts = require('./uxp-scripts');
@@ -94,7 +95,7 @@ const areolaReplace = require('./areola-replace');
 const bodyParts = require('./body-parts');
 const bodyPartJob = require('./body-part-job');
 
-const WORKER_FILE = path.join(__dirname, 'worker.js');
+const WORKER_FILE = resolveUnpackedPath(path.join(__dirname, 'worker.js'));
 
 // A face map is a diagnostic attachment, independent of the recipe's texture outputs.
 const hasFaceMap = job => Boolean(job.request.fields && job.request.fields.face);
@@ -123,8 +124,9 @@ const DEFAULT_OPTIONS = {
     // refuses and the agent finishes the task and starts a new one.
     maxRequestsPerTask: 100,
     maxReadyResults: 2,
-    // task31: a body part below this scale (pores smaller than a pixel) is computed only after
-    // the agent has asked the person and passes small_scale_confirmed.
+    // task31: a body part below this scale is computed only after the agent has asked the person
+    // and passes small_scale_confirmed. Why the value is what it is: see the constant's comment
+    // in body-parts.js.
     minBodyPxPerMm: bodyParts.DEFAULT_MIN_BODY_PX_PER_MM,
     // task31: the seed of a request that names none. null: a random seed chosen once per task, so
     // all parts of one picture share it and different pictures differ. A number: always that seed.
@@ -201,8 +203,8 @@ function createSkinTextureJobs({
     const stores = new Map();
     // Exchange files of writes with an unknown outcome: removed once their grace has passed.
     const pendingRemovals = [];
-    // Data folders already swept for orphans in this Helper run.
-    const sweptFolders = new Set();
+    // Data folders mapped to the last timestamp they were swept for orphans in this Helper run.
+    const sweptFolders = new Map();
     let disposed = false;
     // The promise dispose() returned; repeated calls get the same one.
     let disposing = null;
@@ -1063,13 +1065,13 @@ function createSkinTextureJobs({
         }
         attempt.deadlineEpochMs = now() + options.applyStartDeadlineMs;
         const expectation = areolaJob.applyExpectation(job, recipe, fileByOutput);
-        // The map goes inside Skin and uses the same pinned Fable identity as its relief.
+        // The map goes inside Skin and uses the same pinned Formula 1 identity as its relief.
         const faceMapFile = fileByOutput[faceMap.OUTPUT];
-        const fable = recipeCatalog.FORMULA_DEFINITIONS.formula_1;
+        const formula1 = recipeCatalog.FORMULA_DEFINITIONS.formula_1;
         const mapExpectation = faceMapFile ? {
             kind: 'face_map', componentKey: faceMap.OUTPUT, file: faceMapFile,
-            formulaId: fable.id, formulaVersion: fable.version,
-            coreName: fable.variant, coreVersion: fable.variantVersion, coreSha256: fable.sha256
+            formulaId: formula1.id, formulaVersion: formula1.version,
+            coreName: formula1.variant, coreVersion: formula1.variantVersion, coreSha256: formula1.sha256
         } : null;
         const code = scripts.buildRecipeApplyScript({
             jobId: job.id,
@@ -1424,8 +1426,10 @@ function createSkinTextureJobs({
     }
 
     function maybeSweepOrphans(folder) {
-        if (sweptFolders.has(folder)) return;
-        sweptFolders.add(folder);
+        const t = now();
+        const lastSweptAt = sweptFolders.get(folder);
+        if (lastSweptAt !== undefined && t - lastSweptAt < options.orphanMinAgeMs) return;
+        sweptFolders.set(folder, t);
         exchangeFiles.sweepOrphans(folder, { liveNames: liveFileNames(), minAgeMs: options.orphanMinAgeMs, now })
             .then(report => {
                 if (report.removed.length && logger && typeof logger.info === 'function') {
@@ -1528,8 +1532,10 @@ function createSkinTextureJobs({
                     ? ` The hidden ${faceMap.LAYER_NAME} layer is inside Skin above the formula groups.` : '';
                 // task31: where a body part folder went and which skin_group_id the next part takes.
                 const part = bodyPartJob.appliedText(job);
-                if (job.request.layout && job.request.layout.areolas) return `Skin texture recipe applied. ${areolaJob.appliedText(job)}${map}${part}`;
-                return 'Skin texture recipe applied. Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows), with one common mask. All four layers use Linear Light at 50% opacity. One Undo removes the complete History step. Repeated apply never writes again. ' + postApplyComparisonGuidance() + map + part;
+                // A repeat into existing groups keeps their mask, which the person may have corrected already.
+                const maskNote = job.request.layout && job.request.layout.skin && !job.replaces ? bodyParts.APPROXIMATE_MASK_NOTE : '';
+                if (job.request.layout && job.request.layout.areolas) return `Skin texture recipe applied. ${areolaJob.appliedText(job)}${map}${part}${maskNote}`;
+                return 'Skin texture recipe applied. Skin contains visible Formula 1 (Pores, Unevenness) and hidden Formula 2 (Pores, Furrows), with one common mask. All four layers use Linear Light at 50% opacity. The Formula 2 group starts at 75% opacity. One Undo removes the complete History step. Repeated apply never writes again. ' + postApplyComparisonGuidance() + map + part + maskNote;
             }
             case 'apply_unknown':
                 return `The outcome of the write is unknown. Before anything else look at the document (ps_get_document) `

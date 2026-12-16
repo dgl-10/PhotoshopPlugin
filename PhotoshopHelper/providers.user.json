@@ -997,6 +997,309 @@
                     ]
                 }
             ]
+        },
+        {
+            "id": "google_nano_banana_3",
+            "generation_modes": [
+                "t2i",
+                "i2i"
+            ],
+            "name": "Nano Banana 3 via Google API Key (from $0.0336/image)",
+            "tags": {
+                "provider": "google",
+                "family": "nano-banana"
+            },
+            "nice_name": "Nano Banana 3 (Google Key)",
+            "filename_suffix": "nano_banana_3",
+            "image_format": "base64_raw",
+            "max_reference_images": 14,
+            "supports_negative_prompt": false,
+            "english_only": false,
+            "mask_handling": {
+                "supported": true,
+                "required": false,
+                "type": "separate_field",
+                "field_name": "mask"
+            },
+            // Nano Banana 3 supports 14 Gemini aspect ratios (including 4:1, 1:4, 8:1, 1:8; excludes 2:1, 1:2, 9:21)
+            "allowed_aspect_ratios": [
+                "8:1",
+                "4:1",
+                "21:9",
+                "16:9",
+                "3:2",
+                "4:3",
+                "5:4",
+                "1:1",
+                "4:5",
+                "3:4",
+                "2:3",
+                "9:16",
+                "1:4",
+                "1:8"
+            ],
+            "preprocessor": [
+                {
+                    "name": "image_optimizer_by_min_size",
+                    "args": {
+                        "min_size": 1,
+                        "min_area": "512*512",
+                        "uscale_2_min": true
+                    }
+                },
+                {
+                    "name": "ensure_mask_png"
+                }
+            ],
+            "remarks": "<b>Pricing per output image:</b><br><table style='width:100%; font-size:0.8em; border-top:1px solid #555; margin-top:4px; border-collapse:collapse;'><tr><td><b>1K</b></td><td><b>2K</b></td><td><b>4K</b></td><td><b>Input image</b></td></tr><tr><td>$0.0336</td><td>$0.0504</td><td>$0.113</td><td>~$0.00168</td></tr></table><br>• <b>References (up to 14 total):</b> Up to 10 object images + 4 character images (an active mask counts as 1 of the 14 input images).<br>• <b>Hard Masking:</b> When Use Mask is enabled, unmasked pixels are strictly preserved via <code>BASE_IMAGE</code> + <code>MASK</code>.<br>• <b>Transparency &amp; Layer Decomposition:</b> Enable <i>Transparent Background</i> for RGBA PNG cutouts, or ask in the prompt to split a scene into 3–6 full-canvas PNG layers (each returned layer is billed as an output image).<br>• <b>Google Search Grounding:</b> 5,000 free queries/month shared on Gemini 3+, then $14/1,000 queries (Web + Image Search supported; cannot search for people).",
+            "request_config": {
+                "single_image_per_request": true,
+                "endpoint_url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent",
+                "method": "POST",
+                "headers": {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": "{{env:GOOGLE_API_KEY}}"
+                },
+                "reference_item_template": {
+                    "inlineData": {
+                        "mimeType": "{{item_mime}}",
+                        "data": "{{item}}"
+                    }
+                },
+                "body_template": {
+                    "{{?system_instruction}}system_instruction": {
+                        "parts": [
+                            {
+                                "text": "{{system_instruction}}"
+                            }
+                        ]
+                    },
+                    "contents": [
+                        {
+                            // Pure T2I
+                            "{{?!source_image}}parts": [
+                                {
+                                    "text": "{{prompt}}"
+                                }
+                            ],
+                            // I2I without mask (BASE_IMAGE without MASK returns HTTP 400, so omit imageMetadata here)
+                            "{{?source_image && !mask_image}}parts": [
+                                {
+                                    "text": "{{prompt}}"
+                                },
+                                {
+                                    "inlineData": {
+                                        "mimeType": "{{source_image_mime}}",
+                                        "data": "{{source_image}}"
+                                    }
+                                },
+                                "{{resolved_references}}"
+                            ],
+                            // I2I with hard binary PNG mask
+                            "{{?source_image && mask_image}}parts": [
+                                {
+                                    "text": "{{prompt}}"
+                                },
+                                {
+                                    "inlineData": {
+                                        "mimeType": "{{source_image_mime}}",
+                                        "data": "{{source_image}}"
+                                    },
+                                    "imageMetadata": {
+                                        "referenceType": "BASE_IMAGE"
+                                    }
+                                },
+                                {
+                                    "inlineData": {
+                                        "mimeType": "{{mask_image_mime}}",
+                                        "data": "{{mask_image}}"
+                                    },
+                                    "imageMetadata": {
+                                        "referenceType": "MASK"
+                                    }
+                                },
+                                "{{resolved_references}}"
+                            ]
+                        }
+                    ],
+                    "{{?google_search == 'web'}}tools": [
+                        {
+                            "google_search": {
+                                "searchTypes": {
+                                    "webSearch": {}
+                                }
+                            }
+                        }
+                    ],
+                    "{{?google_search == 'image'}}tools": [
+                        {
+                            "google_search": {
+                                "searchTypes": {
+                                    "imageSearch": {}
+                                }
+                            }
+                        }
+                    ],
+                    "{{?google_search == 'web_image'}}tools": [
+                        {
+                            "google_search": {
+                                "searchTypes": {
+                                    "webSearch": {},
+                                    "imageSearch": {}
+                                }
+                            }
+                        }
+                    ],
+                    "safetySettings": [
+                        {
+                            "category": "HARM_CATEGORY_HARASSMENT",
+                            "threshold": "OFF"
+                        },
+                        {
+                            "category": "HARM_CATEGORY_HATE_SPEECH",
+                            "threshold": "OFF"
+                        },
+                        {
+                            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                            "threshold": "OFF"
+                        },
+                        {
+                            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+                            "threshold": "OFF"
+                        },
+                        {
+                            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+                            "threshold": "OFF"
+                        }
+                    ],
+                    "generationConfig": {
+                        "responseModalities": [
+                            "IMAGE"
+                        ],
+                        "imageConfig": {
+                            "imageSize": "{{image_size}}",
+                            "{{?transparent_bg}}background": "transparent",
+                            "{{?aspect_ratio}}aspectRatio": "{{aspect_ratio}}"
+                        },
+                        "thinkingConfig": {
+                            "thinkingLevel": "{{thinking_level}}"
+                        }
+                    }
+                }
+            },
+            "response_config": {
+                "$ref": "sync",
+                "params": {
+                    "format": "base64_raw",
+                    "extract": [
+                        {
+                            "path": "candidates.0.content.parts",
+                            "mode": "array",
+                            "item_path": "inlineData.data"
+                        }
+                    ],
+                    "error_paths": [
+                        "error.message",
+                        "promptFeedback.blockReasonMessage",
+                        "promptFeedback.blockReason",
+                        "candidates.0.finishMessage",
+                        "candidates.0.content.parts.0.text",
+                        "candidates.0.finishReason"
+                    ]
+                }
+            },
+            "parameters": [
+                {
+                    "name": "prompt",
+                    "type": "string",
+                    "alias": "prompt",
+                    "label": "Text Prompt",
+                    "default": ""
+                },
+                {
+                    "name": "image_size",
+                    "type": "dropdown",
+                    "alias": "output_resolution",
+                    "label": "Output Resolution",
+                    "options": [
+                        {
+                            "value": "1K",
+                            "alias": "std",
+                            "label": "1K ($0.034)"
+                        },
+                        {
+                            "value": "2K",
+                            "alias": "high",
+                            "label": "2K ($0.050)"
+                        },
+                        {
+                            "value": "4K",
+                            "alias": "ultra",
+                            "label": "4K ($0.113)"
+                        }
+                    ],
+                    "default": "1K"
+                },
+                {
+                    "name": "transparent_bg",
+                    "type": "boolean",
+                    "label": "Transparent Background",
+                    "default": false
+                },
+                {
+                    "name": "thinking_level",
+                    "type": "dropdown",
+                    "alias": "thinking_level",
+                    "label": "Thinking Level",
+                    "options": [
+                        {
+                            "value": "minimal",
+                            "label": "Minimal (fastest)"
+                        },
+                        {
+                            "value": "medium",
+                            "label": "Medium (default)"
+                        },
+                        {
+                            "value": "high",
+                            "label": "High (deep reasoning)"
+                        }
+                    ],
+                    "default": "medium"
+                },
+                {
+                    "name": "google_search",
+                    "type": "dropdown",
+                    "label": "Google Search Grounding",
+                    "options": [
+                        {
+                            "value": "off",
+                            "label": "Off"
+                        },
+                        {
+                            "value": "web",
+                            "label": "Web Search (facts / weather / news)"
+                        },
+                        {
+                            "value": "image",
+                            "label": "Image Search (visual refs)"
+                        },
+                        {
+                            "value": "web_image",
+                            "label": "Web + Image Search"
+                        }
+                    ],
+                    "default": "off"
+                },
+                {
+                    "name": "system_instruction",
+                    "type": "string",
+                    "multiline": true,
+                    "alias": "system_instruction",
+                    "label": "System Instruction (optional style/rules)",
+                    "default": ""
+                }
+            ]
         }
     ]
 }

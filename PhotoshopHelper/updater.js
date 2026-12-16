@@ -54,7 +54,9 @@ function getUpdateAlert(clientPluginVersion = null) {
 function getReleasesUrl() {
     const owner = packageJson.build?.publish?.owner || 'dgl-10';
     const repo = packageJson.build?.publish?.repo || 'PhotoshopPlugin';
-    return `https://github.com/${owner}/${repo}/releases`;
+    // The "latest" page opens the newest release with its files, not the list of all releases,
+    // where it is easy to pick the wrong file.
+    return `https://github.com/${owner}/${repo}/releases/latest`;
 }
 
 function openReleasesPage() {

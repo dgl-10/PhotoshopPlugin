@@ -44,7 +44,7 @@
         <h1 id="manual-title">Capture. Send out. Place back.</h1>
         <p class="intro-lede">
           This guide explains every control in the Photoshop panel and the shortest complete workflow.
-          Keep it open beside Photoshop, or use it offline from the installed application folder.
+          Keep it open beside Photoshop while you work.
         </p>
       </div>
       <div class="direction-key" aria-label="Panel direction key">
@@ -757,7 +757,9 @@
                   <li>In the Photoshop Helper tray menu, choose <strong>AI Agent for Photoshop → AI
                       Assist…</strong></li>
                   <li>Save the agent's access key: tray menu → <strong>Access Tokens → Save Token to User
-                      Environment…</strong> This key is separate from the plugin
+                      Environment…</strong> (Windows. On macOS that command only shows a note: choose
+                    <strong>Copy Local API Token</strong> and export <code>PHOTOSHOP_HELPER_LOCAL_API_TOKEN</code> in
+                    your shell profile.) This key is separate from the plugin
                     <a href="#helper-requirement">pairing</a> token, which needs no setup.</li>
                   <li>In AI Assist, click <strong>Copy setup text</strong> and paste it into your agent's chat — the
                     agent adds the server to its own settings. For Claude Code, Codex, Grok, and Antigravity the
@@ -817,6 +819,21 @@
               </div>
             </article>
           </div>
+
+          <aside class="note">
+            <span class="note-icon" aria-hidden="true">i</span>
+            <p>
+              <strong>Skin micro-texture (experimental):</strong> you can ask the agent to add local, editable skin and
+              areola micro-texture layers (face, body parts, and areolas guided by a blue/yellow stencil layer you can
+              paint or refine). Two formula groups are placed side by side on Linear Light layers so you can compare
+              them and tune opacity yourself. The textures themselves compute locally on your computer with no network
+              calls. When you work with a cloud AI agent, its provider still receives the canvas images the agent views
+              while retouching.
+              <em>Testing scope:</em> this feature is experimental and has been tested mostly on images of young
+              light-skinned women; images featuring other skin tones, age groups, or men have not been tested yet,
+              so results there may be weaker.
+            </p>
+          </aside>
 
           <aside class="note note-important">
             <span class="note-icon" aria-hidden="true">!</span>
@@ -944,11 +961,14 @@
           <div>
             <p class="section-kicker">Need more help?</p>
             <h2>Project links</h2>
-            <p>Report a problem on GitHub, or support continued development on Gumroad.</p>
+            <p>Report a problem on GitHub, send feedback without a GitHub account, or support continued development on
+              Gumroad.</p>
           </div>
           <div class="project-actions">
             <a class="button button-secondary" href="https://github.com/dgl-10/PhotoshopPlugin/issues" target="_blank"
               rel="noopener">Report an issue</a>
+            <a class="button button-secondary" href="https://tally.so/r/laNBkv" target="_blank"
+              rel="noopener">Send feedback (no GitHub account)</a>
             <a class="button button-primary" href="https://dgl10.gumroad.com/l/photoshop-plugin" target="_blank"
               rel="noopener">Support on Gumroad</a>
           </div>

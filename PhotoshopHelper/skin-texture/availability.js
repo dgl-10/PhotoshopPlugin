@@ -1,15 +1,15 @@
 'use strict';
 
 /**
- * Decide whether this Helper run computes skin textures or only refuses them.
+ * Decide whether this Helper run computes skin textures or uses a refusing stand-in.
  *
  * The ps_skin_texture_ tools are always published with the same descriptions and schemas.
  * What answers them is either the real job manager (job-manager.js) or a stand-in that
  * refuses every call:
- * - in the installed Helper the feature is still in development and private Wasm binaries are not
- *   shipped, so the tools answer that the feature is not available yet;
- * - in a development run without all usable private Wasm binaries (missing, or not pinned)
- *   Helper still starts, writes the reason to its log, and the tools answer with it.
+ * - when `inDevelopment` is explicitly set to true (for tests or pre-release gating), the
+ *   tools answer that the feature is still in development;
+ * - when a pinned Wasm binary is missing or fails integrity verification, Helper still starts,
+ *   writes the reason to its log, and the tools answer with it.
  *
  * The stand-in computes nothing, writes no files and never touches the document.
  */
@@ -58,14 +58,14 @@ function createRefusingJobs({ code, message, limits = {} }) {
  * Create the job manager for this Helper run.
  *
  * @param {object} options - Everything createSkinTextureJobs takes, plus:
- * @param {boolean} [options.inDevelopment] - true in the installed Helper: the tools refuse
- *   with "in development" and private Wasm binaries is never looked for.
+ * @param {boolean} [options.inDevelopment] - Optional override (used by tests): when true,
+ *   the tools refuse with "in development" without checking the Wasm binaries.
  * @param {Console} [options.logger] - Destination for diagnostics.
  * @returns {object} The real job manager, or a refusing stand-in.
  */
 function createSkinTextureJobsForHelper({ inDevelopment = false, logger = console, ...options }) {
     if (inDevelopment) {
-        logger.info('[skin-texture] Installed build: the skin texture tools answer that the feature is in development.');
+        logger.info('[skin-texture] Skin texture tools are gated as in development.');
         return createRefusingJobs({ code: IN_DEVELOPMENT_CODE, message: IN_DEVELOPMENT_MESSAGE, limits: options.limits });
     }
 

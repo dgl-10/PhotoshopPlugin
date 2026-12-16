@@ -170,9 +170,10 @@
             if (isReminder) {
                 if (isHardcore) {
                     document.getElementById('donate-desc').innerHTML =
-                        `You've reached a heavy usage milestone with PhotoshopHelper! 🔥<br/>` +
-                        `If this tool is saving you significant time and boosting your productivity, please consider supporting development. ☕<br/>` +
-                        `No usage data is sent — this reminder is calculated from a local action counter.`;
+                        `You use PhotoshopHelper a lot, so this reminder can be closed after ${lockoutSeconds} seconds. ` +
+                        `Photoshop and your agent are not blocked: drag this window aside and keep working.<br/>` +
+                        `If the tool saves you time, please consider supporting its development. A supporter key removes the ${lockoutSeconds}-second wait.<br/>` +
+                        `No usage data is sent online. The reminder is based on a counter kept on this computer.`;
                 } else {
                     document.getElementById('donate-desc').innerHTML =
                         `This tool is free and source-available and it seems like you're getting some use out of it. 🙌<br/>` +

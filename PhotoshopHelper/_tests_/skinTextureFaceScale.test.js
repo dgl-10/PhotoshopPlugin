@@ -6,15 +6,15 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildDiagnostics } = require('../skin-texture/recipe-job-view');
 
-/** A finished two-formula job with the given face fit reported the way Fable and Gemini do. */
-function job(pxPerMm, impliedPxPerMm, { fable = true, gemini = true } = {}) {
+/** A finished two-formula job with the given face fit reported the way Formula 1 and Formula 2 do. */
+function job(pxPerMm, impliedPxPerMm, { formula1 = true, formula2 = true } = {}) {
     const params = { pxPerMm };
     const fit = { yawDeg: 60, impliedPxPerMm };
     return {
         coreParams: { formula_1: params, formula_2: params },
         stats: {
-            formula_1: { layers: {}, diagnostics: fable ? { fields: { mode: 'face', faces: [fit] } } : {} },
-            formula_2: { layers: {}, diagnostics: gemini ? { gemini4_stratum: { fits: [fit] } } : {} }
+            formula_1: { layers: {}, diagnostics: formula1 ? { fields: { mode: 'face', faces: [fit] } } : {} },
+            formula_2: { layers: {}, diagnostics: formula2 ? { skin_formula_2: { fits: [fit] } } : {} }
         }
     };
 }
@@ -35,7 +35,7 @@ test('a face fit close to px_per_mm is not reported', () => {
 });
 
 test('either reporting formula is enough, and no fit means no note', () => {
-    assert.equal(faceNotes(buildDiagnostics(job(2.65, 0.79, { fable: false }))).length, 1);
-    assert.equal(faceNotes(buildDiagnostics(job(2.65, 0.79, { gemini: false }))).length, 1);
-    assert.deepEqual(faceNotes(buildDiagnostics(job(2.65, 0.79, { fable: false, gemini: false }))), []);
+    assert.equal(faceNotes(buildDiagnostics(job(2.65, 0.79, { formula1: false }))).length, 1);
+    assert.equal(faceNotes(buildDiagnostics(job(2.65, 0.79, { formula2: false }))).length, 1);
+    assert.deepEqual(faceNotes(buildDiagnostics(job(2.65, 0.79, { formula1: false, formula2: false }))), []);
 });

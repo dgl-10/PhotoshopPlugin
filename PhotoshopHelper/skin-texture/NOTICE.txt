@@ -1,0 +1,21 @@
+THE .WASM FILES IN THIS FOLDER MAY BE USED ONLY INSIDE PHOTOSHOPHELPER.
+
+`skin_formula_1.wasm`, `skin_formula_2.wasm`, `areola_formula_1.wasm`, and
+`areola_formula_2.wasm` are not open source and are not covered by the Creative
+Commons license of this project. Copyright (c) 2026 FromPS / ToPS (dgl-10).
+
+Not allowed: copying them into another program, plugin, website, or service,
+running them on their own, sharing them, or copying and rebuilding the formulas,
+by hand or with an AI tool. Being able to download the files is not permission
+to use them elsewhere.
+
+Allowed: using them free of charge inside PhotoshopHelper, including paid client
+work, checking that they are safe, and keeping them unmodified in a fork made to
+contribute to this project. Your results are yours.
+
+Full terms: LICENSE-SKIN-TEXTURE.txt, in the repository root or in the
+application's install folder, and at
+https://github.com/dgl-10/PhotoshopPlugin/blob/main/LICENSE-SKIN-TEXTURE.txt
+Need something else? Ask first, through the same GitHub repository.
+
+The `.js` files in this folder are licensed under CC BY-NC-SA 4.0 (LICENSE).

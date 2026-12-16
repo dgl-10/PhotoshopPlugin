@@ -1479,6 +1479,12 @@ a:hover {
     padding: 2.35rem 2.15rem;
   }
 
+  /* Three buttons side by side squeezed the text; stack them instead. */
+  .support-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
   .footer-inner {
     grid-template-columns: auto 1fr auto;
     align-items: center;
@@ -1503,4 +1509,15 @@ a:hover {
   .pain-face {
     transition: none;
   }
+}
+
+/* News block under the hero: the headline of the current release */
+.news p {
+  margin: 0 0 0.8rem;
+  color: var(--ink-soft);
+  font-weight: 550;
+}
+
+.news .news-note {
+  font-size: 0.9rem;
 }

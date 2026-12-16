@@ -14,15 +14,15 @@ const SKIN_TEXTURE_DIR = path.join(__dirname, '../skin-texture');
 
 /**
  * The two areola variants, top to bottom, updated by the author's decision of 22 November
- * 2026: "Areola Formula 1/2" in the order of the face formulas (Fable, Gemini); GPT-6 was removed in task28.
+ * 2026: "Areola Formula 1/2" in the order of the face formulas (Formula 1, then Formula 2); one earlier variant was removed in task28.
  */
 const AREOLA_VARIANTS = Object.freeze([
-    { id: 'areola_fable', label: 'Fable', group: 'Areola Formula 1', visible: true, variant: 'fable_areola_v2', version: '2.0.0',
-        fileName: 'fable_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
-        outputs: ['areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin'] },
-    { id: 'areola_gemini', label: 'Gemini', group: 'Areola Formula 2', visible: false, variant: 'gemini4_areola_v2', version: '2.0.0',
-        fileName: 'gemini4_areola.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
-        outputs: ['areola_gemini_nipple', 'areola_gemini_tubercles', 'areola_gemini_skin'] }
+    { id: 'areola_formula_1', label: 'Areola Formula 1', group: 'Areola Formula 1', visible: true, variant: 'areola_formula_1', version: '2.0.0',
+        fileName: 'areola_formula_1.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
+        outputs: ['areola_formula_1_nipple', 'areola_formula_1_tubercles', 'areola_formula_1_skin'] },
+    { id: 'areola_formula_2', label: 'Areola Formula 2', group: 'Areola Formula 2', visible: false, variant: 'areola_formula_2', version: '2.0.0',
+        fileName: 'areola_formula_2.wasm', layers: ['Nipple', 'Areola Tubercles', 'Areola Skin'],
+        outputs: ['areola_formula_2_nipple', 'areola_formula_2_tubercles', 'areola_formula_2_skin'] }
 ]);
 
 /** Skip reason when a private areola binary is absent from this checkout; false when all are there. */

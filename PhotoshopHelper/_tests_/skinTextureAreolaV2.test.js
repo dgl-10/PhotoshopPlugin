@@ -20,6 +20,9 @@ const { decodePaint } = require('../skin-texture/areola-markup');
 
 const BENCH_ROOT = process.env.SKINBENCH_ROOT || path.resolve(__dirname, '../../../SkinBench');
 const RUNNER_FILE = path.join(BENCH_ROOT, 'variants', 'runner.js');
+// SkinBench keeps its own folder names; its build script for Helper holds the table.
+const BENCH_BUILD_FILE = path.join(BENCH_ROOT, 'variants', 'build-helper.js');
+const benchVariantDir = name => path.join(BENCH_ROOT, 'variants', require(BENCH_BUILD_FILE).FORMULAS[name]);
 const CHECKS_CASES_DIR = path.join(BENCH_ROOT, 'bench', 'areola_v2_checks', 'cases');
 const SIDE_VIEW_CHECK_CASES = [
     'case01_profile_sliver',
@@ -55,8 +58,8 @@ test('section 11 validates pose, canonicalizes frontal defaults and delivers pos
     // task35: the region is the painted stencil, not the oval band.
     assert.deepEqual(normalized.areola.region.rect, painted.rect);
     const expectedProfile = [{ ...PROFILE, nippleAxisDeg: 0 }];
-    assert.deepEqual(normalized.areola.requests.areola_fable.fields.areolas, expectedProfile);
-    assert.deepEqual(normalized.areola.requests.areola_gemini.fields.areolas, expectedProfile);
+    assert.deepEqual(normalized.areola.requests.areola_formula_1.fields.areolas, expectedProfile);
+    assert.deepEqual(normalized.areola.requests.areola_formula_2.fields.areolas, expectedProfile);
     assert.deepEqual(normalized.areola.from, [{ oval: 'agent', nipple: 'agent', pose: 'agent' }]);
     assert.throws(() => recipe.checkRequestShape({ ...args, body_part: 'arm', recipe: 'skin_v2', areola_mask: { layer_id: 4 } }), /belongs to body_part "chest"/);
 });
@@ -78,7 +81,7 @@ function boxPaint(parts) {
     return { left, top, width, height, data };
 }
 
-test('MCP stencil path keeps both Fable and Gemini neutral on air and clothing, including the chest cut-out', { skip: missingAllBinariesReason() }, async t => {
+test('MCP stencil path keeps both Areola Formula 1 and Areola Formula 2 neutral on air and clothing, including the chest cut-out', { skip: missingAllBinariesReason() }, async t => {
     const harness = makeHarness(t, { document: RECT });
     const stencil = await support.addStencil(harness.fake, { pixels: boxPaint([
         { color: support.BLUE, box: [91, 47, 126, 93] },
@@ -91,12 +94,12 @@ test('MCP stencil path keeps both Fable and Gemini neutral on air and clothing, 
     assert.equal(start.isError, false, start.text);
     const ready = await harness.waitForPhase(taskId, start.json.job_id, ['ready', 'failed']);
     assert.equal(ready.phase, 'ready', JSON.stringify(ready.error));
-    const [fable, gemini] = ready.areolas.variants;
-    assert.equal(fable.visible, true);
-    assert.equal(fable.areola_input, 2);
-    assert.equal(gemini.visible, false);
-    assert.equal(gemini.areola_input, 2);
-    assert.ok(fable.transition[0].outerScale >= 1.6, `expected Fable v2 outerScale >= 1.6, got ${fable.transition[0].outerScale}`);
+    const [formula1, formula2] = ready.areolas.variants;
+    assert.equal(formula1.visible, true);
+    assert.equal(formula1.areola_input, 2);
+    assert.equal(formula2.visible, false);
+    assert.equal(formula2.areola_input, 2);
+    assert.ok(formula1.transition[0].outerScale >= 1.6, `expected Areola Formula 1 outerScale >= 1.6, got ${formula1.transition[0].outerScale}`);
     assert.deepEqual(ready.areolas.region, { x: 91, y: 47, width: 53, height: 46 });
     // The agent's turn and stick-out reached the records; the paint gave the rest.
     assert.deepEqual(ready.areolas.records[0].turn, [0.94, 0]);
@@ -109,7 +112,7 @@ test('MCP stencil path keeps both Fable and Gemini neutral on air and clothing, 
     const cutout = captured.get('areola_cutout');
     const { rect } = cutout.header;
     const weights = new Uint8Array(rect.width * rect.height * 2);
-    for (const prefix of ['areola_fable', 'areola_gemini']) {
+    for (const prefix of ['areola_formula_1', 'areola_formula_2']) {
         const nippleLayer = captured.get(`${prefix}_nipple`).payload;
         const otherLayers = ['skin', 'tubercles'].map(layer => captured.get(`${prefix}_${layer}`).payload);
         let reliefBeyondOval = false;
@@ -119,7 +122,7 @@ test('MCP stencil path keeps both Fable and Gemini neutral on air and clothing, 
             const blue = !nipple && x >= 91 && x < 126 && y >= 47 && y < 93;
             weights[i * 2] = blue ? 255 : 0;
             weights[i * 2 + 1] = nipple ? 255 : 0;
-            if (prefix === 'areola_fable') assert.equal(cutout.payload[i], blue || nipple ? 0 : 255);
+            if (prefix === 'areola_formula_1') assert.equal(cutout.payload[i], blue || nipple ? 0 : 255);
             if (!blue && !nipple) assert.ok([nippleLayer, ...otherLayers].every(layer => layer[i] === 128), `${prefix} ${x},${y}`);
             if (nipple && x >= 127 && nippleLayer[i] !== 128) reliefBeyondOval = true;
         }
@@ -127,8 +130,8 @@ test('MCP stencil path keeps both Fable and Gemini neutral on air and clothing, 
     }
     const expectedMask = { width: rect.width, height: rect.height, byteLength: weights.length,
         sha256: createHash('sha256').update(weights).digest('hex') };
-    assert.deepEqual(gemini.areola_mask, expectedMask);
-    assert.deepEqual(fable.areola_mask, expectedMask);
+    assert.deepEqual(formula2.areola_mask, expectedMask);
+    assert.deepEqual(formula1.areola_mask, expectedMask);
 });
 
 test('MCP stencil tool prepares and reuses its layer; the reader takes alpha, fits geometry; apply hides the paint in the group', { skip: missingAreolaBinaryReason() }, async t => {
@@ -234,8 +237,8 @@ for (const part of ['areola', 'nipple']) {
         assert.equal(group.mask, null);
 
         // Missing channels must be neutral across both v2 variants.
-        let fableRelief = false;
-        let geminiRelief = false;
+        let formula1Relief = false;
+        let formula2Relief = false;
         for (const [key, { header, payload }] of captured) {
             assert.deepEqual(header.rect, PART_RECT);
             const visible = (part === 'nipple') === key.endsWith('_nipple');
@@ -243,13 +246,13 @@ for (const part of ['areola', 'nipple']) {
                 const allowed = visible && inPart(PART_RECT.x + i % PART_RECT.width, PART_RECT.y + Math.floor(i / PART_RECT.width));
                 if (!allowed) assert.equal(payload[i], 128, `${key} at ${i}`);
                 else if (payload[i] !== 128) {
-                    if (key.includes('fable')) fableRelief = true;
-                    if (key.includes('gemini')) geminiRelief = true;
+                    if (key.includes('formula_1')) formula1Relief = true;
+                    if (key.includes('formula_2')) formula2Relief = true;
                 }
             }
         }
-        assert.ok(fableRelief, `Fable v2 draws relief for ${part}-only stencil`);
-        assert.ok(geminiRelief, `Gemini v2 draws relief for ${part}-only stencil`);
+        assert.ok(formula1Relief, `Areola Formula 1 draws relief for ${part}-only stencil`);
+        assert.ok(formula2Relief, `Areola Formula 2 draws relief for ${part}-only stencil`);
     });
 }
 
@@ -300,7 +303,7 @@ for (const partialSide of ['nipple', 'areola']) {
         for (const [key, { header, payload }] of captured) {
             const rect = header.rect;
             const part = key.endsWith('_nipple') ? 'nipple' : 'areola';
-            const variant = key.includes('gemini') ? 'gemini' : 'fable';
+            const variant = key.includes('formula_2') ? 'formula_2' : 'formula_1';
             for (let i = 0; i < payload.length; i++) {
                 if (payload[i] === 128) continue;
                 const x = rect.x + i % rect.width, y = rect.y + Math.floor(i / rect.width);
@@ -310,7 +313,7 @@ for (const partialSide of ['nipple', 'areola']) {
                 changed.add(`${variant}-${part}-${x < 100 ? 'left' : 'right'}`);
             }
         }
-        for (const variant of ['gemini', 'fable']) {
+        for (const variant of ['formula_2', 'formula_1']) {
             for (const region of ['nipple-left', 'areola-left', `${partialSide}-right`]) {
                 assert.ok(changed.has(`${variant}-${region}`), `${variant} adds relief at ${region}`);
             }
@@ -341,11 +344,11 @@ async function runAreolaJob(t, { document = RECT, shapes = null, pixels = null, 
     return { ready, captured };
 }
 
-/** Assert every Fable layer matches stencil neutrality and return per-layer active pixel counts. */
-function checkFableNeutrality(captured, expectedRect, isInsideBlue, isInsideYellow, label) {
+/** Assert every Areola Formula 1 layer matches stencil neutrality and return per-layer active pixel counts. */
+function checkFormula1Neutrality(captured, expectedRect, isInsideBlue, isInsideYellow, label) {
     const counts = {};
     for (const output of ['nipple', 'tubercles', 'skin']) {
-        const key = `areola_fable_${output}`;
+        const key = `areola_formula_1_${output}`;
         const file = captured.get(key);
         assert.ok(file, `${label}: missing ${key}`);
         assert.deepEqual(file.header.rect, expectedRect, `${label}: ${key} rect`);
@@ -366,7 +369,7 @@ function checkFableNeutrality(captured, expectedRect, isInsideBlue, isInsideYell
     return counts;
 }
 
-test('Fable v2 side-view request reports outerScale >= 1.6 and differs materially from frontal', { skip: missingAreolaBinaryReason() }, async t => {
+test('Areola Formula 1 side-view request reports outerScale >= 1.6 and differs materially from frontal', { skip: missingAreolaBinaryReason() }, async t => {
     const shapes = [
         { color: support.BLUE, center: [70, 70], radii: [36, 28], angleDeg: 5 },
         { color: support.YELLOW, center: [128, 70], radii: [9, 9] }
@@ -383,18 +386,18 @@ test('Fable v2 side-view request reports outerScale >= 1.6 and differs materiall
         nippleAxisDeg: 0
     };
 
-    const frontal = await runAreolaJob(t, { shapes, areolas: [baseRecord], requestId: 'fable-frontal' });
-    const side = await runAreolaJob(t, { shapes, areolas: [sideRecord], requestId: 'fable-side' });
+    const frontal = await runAreolaJob(t, { shapes, areolas: [baseRecord], requestId: 'formula1-frontal' });
+    const side = await runAreolaJob(t, { shapes, areolas: [sideRecord], requestId: 'formula1-side' });
 
-    const [fableSide, geminiSide] = side.ready.areolas.variants;
-    assert.equal(fableSide.areola_input, 2);
-    assert.deepEqual(fableSide.areola_mask, geminiSide.areola_mask);
-    assert.ok(fableSide.transition[0].innerScale > 0 && fableSide.transition[0].outerScale >= 1.6,
-        `expected outerScale >= 1.6 for Fable v2, got ${JSON.stringify(fableSide.transition[0])}`);
+    const [formula1Side, formula2Side] = side.ready.areolas.variants;
+    assert.equal(formula1Side.areola_input, 2);
+    assert.deepEqual(formula1Side.areola_mask, formula2Side.areola_mask);
+    assert.ok(formula1Side.transition[0].innerScale > 0 && formula1Side.transition[0].outerScale >= 1.6,
+        `expected outerScale >= 1.6 for Areola Formula 1, got ${JSON.stringify(formula1Side.transition[0])}`);
 
     let totalDifferingBytes = 0;
     for (const output of ['nipple', 'tubercles', 'skin']) {
-        const key = `areola_fable_${output}`;
+        const key = `areola_formula_1_${output}`;
         const a = frontal.captured.get(key).payload;
         const b = side.captured.get(key).payload;
         assert.equal(a.length, b.length, key);
@@ -406,7 +409,7 @@ test('Fable v2 side-view request reports outerScale >= 1.6 and differs materiall
     assert.ok(totalDifferingBytes > 50, `expected material byte difference from Section 11 hints, got ${totalDifferingBytes}`);
 });
 
-test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only, and areola-only stencils', { skip: missingAreolaBinaryReason() }, async t => {
+test('Areola Formula 1 enforces stencil neutrality on protruding side-view, nipple-only, and areola-only stencils', { skip: missingAreolaBinaryReason() }, async t => {
     // 1. Side-view stencil where the protruding yellow nipple lies outside the blue oval.
     const sideShapes = [
         { color: support.BLUE, center: [70, 70], radii: [36, 28], angleDeg: 5 },
@@ -421,10 +424,10 @@ test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only,
             nipple: [128, 70], nippleRadiusPx: 9,
             turn: [0.92, 0], nippleProtrusionPx: 58, nippleAxisDeg: 0
         }],
-        requestId: 'fable-protruding'
+        requestId: 'formula1-protruding'
     });
     const weightAt = (decoded, x, y, channel) => decoded.weights[((y - decoded.rect.y) * decoded.rect.width + x - decoded.rect.x) * 2 + channel];
-    const sideCounts = checkFableNeutrality(
+    const sideCounts = checkFormula1Neutrality(
         sideRun.captured,
         sideDecoded.rect,
         (x, y) => weightAt(sideDecoded, x, y, 0) > 0,
@@ -432,10 +435,10 @@ test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only,
         'protruding-side'
     );
     assert.ok(sideCounts.nipple > 0 && sideCounts.tubercles > 0 && sideCounts.skin > 0,
-        `expected relief across all Fable v2 layers, got ${JSON.stringify(sideCounts)}`);
+        `expected relief across all Areola Formula 1 layers, got ${JSON.stringify(sideCounts)}`);
 
     // Verify active nipple relief is present in the protruding yellow area beyond the oval.
-    const sideNipple = sideRun.captured.get('areola_fable_nipple').payload;
+    const sideNipple = sideRun.captured.get('areola_formula_1_nipple').payload;
     let beyondOvalActive = 0;
     for (let i = 0; i < sideNipple.length; i++) {
         const x = sideDecoded.rect.x + i % sideDecoded.rect.width;
@@ -446,10 +449,10 @@ test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only,
     // 2. Nipple-only stencil (blue = 0, yellow > 0).
     const nippleOnly = await runAreolaJob(t, {
         shapes: [{ color: support.YELLOW, center: [100, 70], radii: [10, 10] }],
-        requestId: 'fable-nipple-only'
+        requestId: 'formula1-nipple-only'
     });
     const nippleRect = nippleOnly.ready.areolas.region;
-    const nippleCounts = checkFableNeutrality(
+    const nippleCounts = checkFormula1Neutrality(
         nippleOnly.captured,
         nippleRect,
         () => false,
@@ -463,10 +466,10 @@ test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only,
     // 3. Areola-only stencil (blue > 0, yellow = 0).
     const areolaOnly = await runAreolaJob(t, {
         shapes: [{ color: support.BLUE, center: [95, 70], radii: [34, 26], angleDeg: 10 }],
-        requestId: 'fable-areola-only'
+        requestId: 'formula1-areola-only'
     });
     const areolaRect = areolaOnly.ready.areolas.region;
-    const areolaCounts = checkFableNeutrality(
+    const areolaCounts = checkFormula1Neutrality(
         areolaOnly.captured,
         areolaRect,
         (x, y) => {
@@ -485,6 +488,7 @@ test('Fable v2 enforces stencil neutrality on protruding side-view, nipple-only,
 test('Helper computeAreolas matches SkinBench runner byte-for-byte on areola_v2_checks side-view cases', {
     skip: missingAreolaBinaryReason()
         || (!fs.existsSync(RUNNER_FILE) && `SkinBench runner missing: ${RUNNER_FILE}`)
+        || (!fs.existsSync(BENCH_BUILD_FILE) && `SkinBench build table missing: ${BENCH_BUILD_FILE}`)
         || (!fs.existsSync(CHECKS_CASES_DIR) && `SkinBench areola_v2_checks cases missing: ${CHECKS_CASES_DIR}`)
 }, async () => {
     const { runVariant } = require(RUNNER_FILE);
@@ -518,10 +522,10 @@ test('Helper computeAreolas matches SkinBench runner byte-for-byte on areola_v2_
         const computed = await computeAreolas(normalized.areola, meta);
 
         const expectedMaskSha = createHash('sha256').update(maskBytes).digest('hex');
-        assert.equal(computed.stats.areola_fable.areolaMask.sha256, expectedMaskSha, `${caseId}: fable mask SHA-256`);
-        assert.equal(computed.stats.areola_gemini.areolaMask.sha256, expectedMaskSha, `${caseId}: gemini mask SHA-256`);
-        for (const band of computed.bands.areola_fable) {
-            assert.ok(band.outerScale >= 1.6, `${caseId}: expected Fable v2 outerScale >= 1.6, got ${band.outerScale}`);
+        assert.equal(computed.stats.areola_formula_1.areolaMask.sha256, expectedMaskSha, `${caseId}: formula1 mask SHA-256`);
+        assert.equal(computed.stats.areola_formula_2.areolaMask.sha256, expectedMaskSha, `${caseId}: formula2 mask SHA-256`);
+        for (const band of computed.bands.areola_formula_1) {
+            assert.ok(band.outerScale >= 1.6, `${caseId}: expected Areola Formula 1 outerScale >= 1.6, got ${band.outerScale}`);
         }
 
         // Compare Helper exchange-decoded layer payloads byte-for-byte with SkinBench runner.js.
@@ -537,7 +541,7 @@ test('Helper computeAreolas matches SkinBench runner byte-for-byte on areola_v2_
             params: { strength: 1, ...FIXED_AREOLA_PARAMS }
         };
         for (const definition of Object.values(AREOLA_DEFINITIONS)) {
-            const benchResult = await runVariant(path.join(BENCH_ROOT, 'variants', definition.variant), benchRequest, null, null, maskBytes);
+            const benchResult = await runVariant(benchVariantDir(definition.variant), benchRequest, null, null, maskBytes);
             assert.equal(benchResult.layers.length, definition.layers.length, `${caseId}: ${definition.variant} layer count`);
             for (const layerDef of definition.layers) {
                 const componentKey = `${definition.id}_${layerDef.output}`;

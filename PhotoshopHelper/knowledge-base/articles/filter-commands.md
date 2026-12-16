@@ -1,7 +1,7 @@
 ---
 id: filter-commands
 title: Command names and parameters of filters, from real recordings
-problem: applying a filter (Gaussian Blur, Unsharp Mask, Smart Sharpen, Reduce Noise, Lens Correction, Filter Gallery…) from a script — the batchPlay name and parameter shape; and changing the settings of a smart filter already on a layer, such as the radius of the Gaussian Blur that Place Back adds
+problem: applying a filter from a script (Gaussian Blur, Unsharp Mask, Smart Sharpen, Reduce Noise, Lens Correction, Filter Gallery), converting a pixel layer to a smart object before filtering, or editing an existing smart filter such as the Gaussian Blur added by Place Back
 confidence: author-verified
 task: verified by the author in Photoshop — each recorded with Actions → Copy As JavaScript; changing a smart filter recorded by the author on 2026-10-26
 photoshop: 27.10.1; changing a smart filter recorded on 25.3.1
@@ -24,6 +24,21 @@ the rest, look at the result (`ps_get_image`) the first time you use one.
 
 On a smart object a filter lands as a smart filter, not in the pixels — verified for
 Gaussian Blur by the same plugin code.
+
+## Convert a pixel layer before adding a smart filter
+
+Select the visible pixel layer or duplicate and run `batchPlay` with
+`{ _obj: "newPlacedLayer" }` to convert it to an embedded smart object. Reacquire the
+resulting layer and check its kind and bounds before applying the filter. In task-41259d
+(Photoshop 25.3.1), converting a hidden duplicate produced a smart object with zero pixel
+bounds. Gaussian Blur then returned `-25570` ("selected area is empty"). Converting a
+visible duplicate kept the expected bounds.
+
+If the result needs an external layer mask, add it after conversion. In the same run, a
+mask attached before conversion was no longer external (`hasUserMask: false`). The agent
+converted the visible layer, added the mask, selected RGB, and applied Gaussian Blur.
+The layer then reported both an external user mask and an editable Gaussian Blur smart
+filter. Use `mask-write-pixels` if the mask comes from a grayscale buffer.
 
 ## Traps
 

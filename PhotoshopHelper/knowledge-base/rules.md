@@ -19,6 +19,8 @@ In that order, every time.
   filters, blending, masks, retouching — take a picture with `ps_get_image` and look at it
   yourself. Numbers and descriptors prove that a command ran, not that it looks right. The
   tokens this costs are being spent on purpose.
+  Before you look, decide what this task needs from the result, and check that and nothing
+  else: a mask for skin texture may be approximate, a cutout of hair may not.
 
 If you cannot see the image — if your client did not show it to you — say so plainly. Do
 not work out what is in the document from layer names and present the guess as fact.
@@ -52,10 +54,10 @@ and also how easily you fool yourself about exactly where.
   be right, take the region again with `bounds` at full size and look closely.
 - **Exact geometry comes from the pixels, not from your estimate.** When the job depends on
   an edge or a distance — follow the outline of an object, keep N pixels away from it, place
-  something along a contour — first get that edge as data: a selection (Select Subject,
-  Color Range, or an AI-drawn inpaint mask), a mask, or your own analysis of
-  `imaging.getPixels` in a script. Compute the contour and the offset from that data, then
-  draw. Use your eyes to confirm that the data is the right object.
+  something along a contour — first get that edge as data: a selection or a mask (how to
+  make one is in "Selections, cutouts" below) or, for one plain edge, the pixels read with
+  `imaging.getPixels`. Compute the contour and the offset from that data, then draw. Use
+  your eyes to confirm that the data is the right object.
 - **Marks the person drew — arrows, circles, scribbles — show intent and a rough place.**
   They are not coordinates to trace. When it is unclear what exactly they point at, ask.
 - **Do not report a measurement you did not take.** "50 px from the edge" in your report
@@ -75,14 +77,19 @@ not move tone and colour into it just because it has sliders for them.
 
 ## Selections, cutouts, and FromPS / ToPS
 
-For cutting out an object or making a selection from a script, start by checking what
-Photoshop's own tools give you (`select-subject-and-color-range`), and look at the edge
-with `ps_get_image`. When the edge is fine or see-through — hair, fur, smoke, lace — and
-comes out chopped, refine that selection with Select and Mask, Refine Hair included
-(`select-and-mask`), and look again. When it is still wrong, or the selection misses whole
-parts of the object, an image generator can draw a black-and-white mask of a capture and
-`to_ps_place_back` (`mode: "inpaint_mask"`) turns it into the selection: see
-`select-with-ai-inpaint-mask`.
+**A mask that has to follow something in the picture comes from an image generator first**:
+skin, hair, clothes, a person, an object, whatever the mask is for. A plain box, an ellipse
+or a gradient needs no generator. You capture the area, the generator draws a
+black-and-white mask of it, and `to_ps_place_back` (`mode: "inpaint_mask"`) turns that into
+the selection (`select-with-ai-inpaint-mask`). It usually takes one to three generations, a
+few minutes in all. A mask built from pixel colours in a script took ten to twenty minutes
+in recorded runs, with many script runs and many looks, and the person pays for them in
+time and tokens.
+
+Photoshop's own commands cost one call each. Select Subject suits a whole person or object,
+Color Range a flat colour (`select-subject-and-color-range`), Select and Mask refines the
+edge of a selection you already have (`select-and-mask`). They are also what is left when
+there is no generator or it refuses.
 
 The `from_ps_` and `to_ps_` tools are for your own work as much as for the person's — you
 do not need to wait for the person to name the FromPS / ToPS panel:
@@ -100,9 +107,8 @@ do not need to wait for the person to name the FromPS / ToPS panel:
   their own article (`generator-hands-and-feet`). After placing, look at the border and
   correct a tone shift with adjustment layers clipped to the new layer
   (`placed-piece-tone-match`).
-- **To get a clean selection or cutout of a hard edge**, capture the object and place the
-  generated black-and-white mask back with `mode: "inpaint_mask"`
-  (`select-with-ai-inpaint-mask`).
+- **For a selection or cutout**, capture the area and place the generated black-and-white
+  mask back with `mode: "inpaint_mask"` (`select-with-ai-inpaint-mask`).
 - **When the area is near nudity, underwear or swimwear**, read
   `generator-moderation-crop` and `generator-moderation-cover-layer` before you capture so
   a public generator does not refuse the piece.
@@ -118,11 +124,14 @@ Who generates depends on which agent you are:
   Grok works as the next point says (`select-with-ai-inpaint-mask`). If your tool refuses
   because a generation limit is reached — Antigravity has one — do not retry and do not
   switch to paid generation on your own: tell the person the limit was reached and work as
-  the next point says.
+  the next point says. Antigravity's limit is small and changes; a mask that needs two or
+  three tries can use it up and leave nothing for the rest of the task.
 - **Any other agent** (Claude Code has no image generator at all). Give the person the
   prompt and the capture's number in the FromPS card. They drag the piece into their own
   chatbot or generator, or send it to the panel's WebHelper, and then put the result into
-  the ToPS card themselves or give you the file's path for `to_ps_load_file`.
+  the ToPS card themselves or give you the file's path for `to_ps_load_file`. For a mask,
+  offer this once. If they would rather not, make an approximate mask with Photoshop's own
+  commands and tell them where to touch it up with a brush.
 
 If the person gave you a picture to follow — the real object, a pattern, a logo — it goes
 to the generator together with the piece, never retold in words. The prompt says which

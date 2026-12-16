@@ -98,7 +98,7 @@ for (const bits of [8, 16]) {
         }
         assert.equal(ready.sources.light.kind, 'default', 'light left out is reported as the default');
         assert.equal(ready.sources.geometry, undefined, 'nothing is claimed that the agent did not say');
-        assert.deepEqual(ready.outputs.slice(0, 3), ['areola_fable_nipple', 'areola_fable_tubercles', 'areola_fable_skin']);
+        assert.deepEqual(ready.outputs.slice(0, 3), ['areola_formula_1_nipple', 'areola_formula_1_tubercles', 'areola_formula_1_skin']);
         assert.equal(ready.outputs[ready.outputs.length - 1], 'areola_cutout');
         assert.equal(fake.doc.layers.length, 2, 'nothing is written before apply: the Background and the stencil');
 
@@ -122,8 +122,10 @@ for (const bits of [8, 16]) {
         assert.equal(stencil.parent, root);
         const groups = root.layers.slice(1);
         assert.deepEqual(groups.map(group => group.name), [...AREOLA_VARIANTS.map(v => v.group), ...FORMULA_GROUP_NAMES]);
-        // Fable starts visible, Gemini hidden.
+        // Areola Formula 1 starts visible, Areola Formula 2 hidden.
         assert.deepEqual(groups.map(group => group.visible), [true, false, true, false]);
+        // Only the skin Formula 2 group starts at 75%; both areola groups and Formula 1 stay at 100%.
+        assert.deepEqual(groups.map(group => group.opacity), [100, 100, 100, 75]);
         assert.ok(groups.every(group => group.kind === 'group'));
         assert.equal(root.layerSectionExpanded, true, 'outer Skin group stays expanded');
         assert.ok(groups.every(group => group.layerSectionExpanded === false), 'all areola and skin formula folders start collapsed');
@@ -340,7 +342,7 @@ function patchBinary(t, fileName, replacement) {
 test('a missing areola binary refuses only the request with areolas, naming variant and file; a plain request still works', async t => {
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
     const { fake } = harness;
-    const restore = patchBinary(t, 'gemini4_areola.wasm', () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); });
+    const restore = patchBinary(t, 'areola_formula_2.wasm', () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); });
     const stencil = await support.addStencil(fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const scriptsBefore = fake.state.scripts.length;
@@ -351,8 +353,8 @@ test('a missing areola binary refuses only the request with areolas, naming vari
     });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.json.error.code, 'AREOLA_CORE_UNAVAILABLE');
-    assert.match(refused.json.error.message, /Gemini/);
-    assert.ok(refused.json.error.message.includes('gemini4_areola.wasm'), refused.json.error.message);
+    assert.match(refused.json.error.message, /Areola Formula 2/);
+    assert.ok(refused.json.error.message.includes('areola_formula_2.wasm'), refused.json.error.message);
     assert.match(refused.json.error.message, /Nothing was computed/);
     assert.equal(fake.state.scripts.length, scriptsBefore, 'no script was sent to Photoshop');
     assert.equal(harness.ownFiles().length, 0, 'no exchange file');
@@ -381,7 +383,7 @@ test('a missing areola binary refuses only the request with areolas, naming vari
 test('a different areola binary is refused by its SHA-256, and no other variant takes its place', async t => {
     const harness = makeHarness(t, { limits: PATIENT, document: { width: 800, height: 600 } });
     const { fake } = harness;
-    patchBinary(t, 'fable_areola.wasm', () => Buffer.from('an altered private build'));
+    patchBinary(t, 'areola_formula_1.wasm', () => Buffer.from('an altered private build'));
     const stencil = await support.addStencil(fake, { shapes: twoAreolaShapes() });
     const taskId = await harness.startTask();
     const refused = await harness.call('ps_skin_texture_start', {
@@ -390,10 +392,10 @@ test('a different areola binary is refused by its SHA-256, and no other variant 
     });
     assert.equal(refused.isError, true, refused.text);
     assert.equal(refused.json.error.code, 'AREOLA_CORE_UNAVAILABLE');
-    assert.match(refused.json.error.message, /Fable/);
-    assert.match(refused.json.error.message, /fable_areola\.wasm/);
+    assert.match(refused.json.error.message, /Areola Formula 1/);
+    assert.match(refused.json.error.message, /areola_formula_1\.wasm/);
     assert.match(refused.json.error.message, /SHA-256/i);
-    assert.match(refused.json.error.message, /acb16f9f2d8d8e5e86f40fb258f6d3f94dcb25110d15681777e7b7033e8a61c4/, 'the pinned hash is named');
+    assert.match(refused.json.error.message, /ebbf404fb63cc1154cbf92db0e7fc767582e1a47d58bcafc0b4861c21c7d999b/, 'the pinned hash is named');
     assert.equal(fake.state.scripts.length, 0);
     assert.equal(fake.doc.layers.length, 2, 'the Background and the stencil, nothing else');
 });

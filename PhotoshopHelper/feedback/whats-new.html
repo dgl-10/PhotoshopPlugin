@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Strict CSP: local scripts/styles only, images only from self or whats-new-media://. -->
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' whats-new-media:" />
+    <!-- Spectre.css v0.5.9 (MIT, see LICENSE-SPECTRE.txt): a local copy of the framework the other Helper windows use. -->
+    <link rel="stylesheet" href="spectre.min.css" />
+    <link rel="stylesheet" href="spectre-icons.min.css" />
+    <link rel="stylesheet" href="whats-new.css" />
+    <title>PhotoshopHelper — What&rsquo;s New</title>
+</head>
+
+<body>
+    <div class="card whats-new-shell">
+        <div class="card-header">
+            <div class="tile tile-centered">
+                <div class="tile-icon">
+                    <span class="h1 mb-0 whats-new-header-icon" aria-hidden="true">📣</span>
+                </div>
+                <div class="tile-content">
+                    <p class="tile-title h6 mb-0" id="title">PhotoshopHelper What&rsquo;s New</p>
+                    <p class="tile-subtitle text-muted text-small mb-0" id="subtitle">Release notes, tips, and latest
+                        updates</p>
+                </div>
+                <div class="tile-action">
+                    <button type="button" class="btn btn-link btn-sm p-0 whats-new-x-badge-btn" id="btn-x-badge"
+                        aria-label="Follow us on X (@DGLpixels)" title="Follow us on X (@DGLpixels)">
+                        <svg viewBox="0 0 110 20" width="110" height="20" aria-hidden="true">
+                            <rect width="110" height="20" rx="3" fill="#000" />
+                            <text x="8" y="14" fill="#fff" font-family="Verdana,Geneva,DejaVu Sans,sans-serif"
+                                font-size="11">Follow us on</text>
+                            <path fill="#fff" transform="translate(90, 4) scale(0.5)"
+                                d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <div class="text-warning text-small mt-1" id="badge" hidden>Preview: this window is shown again only because
+                it was asked for.</div>
+        </div>
+
+        <div class="card-body" id="feed-scroll">
+            <div id="feed-posts"></div>
+            <div id="feed-status" class="my-2"></div>
+        </div>
+
+        <div class="card-footer">
+            <p class="text-muted text-small mb-2">Found a problem, have an idea, or just want to rate the features? Send
+                it with the form, no GitHub account needed. If you already use GitHub, you can open an issue there
+                instead.</p>
+            <label class="form-checkbox mb-2">
+                <input type="checkbox" id="dont-open" />
+                <i class="form-icon"></i> Don't open this window automatically
+            </label>
+            <div class="whats-new-actions">
+                <button type="button" class="btn btn-primary mr-2" id="btn-feedback">Send Feedback</button>
+                <button type="button" class="btn mr-2" id="btn-github">GitHub Issues</button>
+                <button type="button" class="btn" id="btn-close">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal modal-lg" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview" hidden>
+        <a class="modal-overlay" id="lightbox-overlay" aria-label="Close"></a>
+        <div class="modal-container">
+            <div class="modal-header">
+                <div class="modal-title h6" id="lightbox-counter">Image preview</div>
+                <button type="button" class="btn btn-clear" id="lightbox-close"
+                    aria-label="Close image preview"></button>
+            </div>
+            <div class="whats-new-lightbox-stage bg-gray s-rounded" id="lightbox-stage">
+                <div class="whats-new-lightbox-viewport" id="lightbox-viewport">
+                    <img class="whats-new-lightbox-img" id="lightbox-img" alt="" />
+                </div>
+                <button type="button" class="btn btn-action s-circle whats-new-carousel-nav whats-new-carousel-prev"
+                    id="lightbox-prev" aria-label="Previous image">
+                    <i class="icon icon-arrow-left"></i>
+                </button>
+                <button type="button" class="btn btn-action s-circle whats-new-carousel-nav whats-new-carousel-next"
+                    id="lightbox-next" aria-label="Next image">
+                    <i class="icon icon-arrow-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="whats-new-renderer.js"></script>
+</body>
+
+</html>

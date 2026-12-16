@@ -8,13 +8,14 @@
  */
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
+const { resolveUnpackedPath } = require('./unpacked-path');
 const { DEFAULT_RECIPE, FORMULA_DEFINITIONS } = require('./formula-definitions');
 const { AREOLA_RECIPE } = require('./areola-definitions');
 const { computeAreolas } = require('./areola-engine');
 
 /** Wait for one result, then wait for worker termination before releasing the next slot. */
 async function computeFormula(formulaId, request, meta, postProgress) {
-    const worker = new Worker(path.join(__dirname, 'formula-worker.js'), { workerData: { formulaId, request, meta } });
+    const worker = new Worker(resolveUnpackedPath(path.join(__dirname, 'formula-worker.js')), { workerData: { formulaId, request, meta } });
     try {
         return await new Promise((resolve, reject) => {
             let answered = false;

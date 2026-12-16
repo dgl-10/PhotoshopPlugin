@@ -1,7 +1,7 @@
 ---
 id: mask-write-pixels
 title: Write your own pixels into a layer mask — a new mask, or one the layer already has
-problem: writing your own grayscale data into a layer mask from a script — a new mask, or one the layer already has (every new adjustment layer comes with a white mask), where imaging.putLayerMask lands the data but the image may not update; also turning an existing mask off and on
+problem: writing grayscale data into a new or existing layer mask, fixing a write that reads back correctly but does not update the image, replacing a mask from a selection, and turning a mask off or on
 confidence: author-verified
 task: verified in Photoshop 25.3.1 — reproduction of the existing-mask trap, the standard selection/fill workaround, and layerMaskFeather
 photoshop: 24.0 and later; the existing-mask trap verified on 25.3.1
@@ -12,10 +12,10 @@ failed: 0
 
 ## A new mask: two steps
 
-There is no single call for "add a mask with these pixels". A mask has to exist before you
-can write into it, so it is two steps: create an empty mask with `batchPlay`, then write
-the pixels with the Imaging API. This is the code the plugin uses daily to place a
-generated result back into a document (`modules/ps.js`).
+Create an empty mask with `batchPlay`, then write the pixels with the Imaging API. The
+plugin uses this sequence when placing a generated result back into a document
+(`modules/ps.js`). The Skin Texture builder explicitly sets `replace: false` for a
+bounded write into the newly created mask.
 
 ```js
 // 1. Create an empty mask on the currently selected layer.
@@ -26,18 +26,24 @@ await action.batchPlay([{
     using: { _enum: 'userMaskEnabled', _value: 'hideAll' }
 }], { synchronousExecution: true });
 
-// 2. Write the pixels into it.
+// 2. Write the buffer at its canvas origin and preserve the rest of the black mask.
 await imaging.putLayerMask({
     documentID: doc.id,
     layerID: layer.id,
     imageData: psImageData,
-    targetBounds: { left, top, right, bottom }
+    replace: false,
+    targetBounds: { left, top }
 });
 ```
 
 `using` takes `hideAll` for a black mask or `revealAll` for a white one. Start from
 `hideAll` when your data covers only part of the document: everything you do not write
 stays hidden, which is usually what you want.
+
+For a bounded write, `targetBounds` gives the origin. The buffer supplies the width and
+height. The [Imaging API](https://developer.adobe.com/photoshop/uxp/2022/ps-reference/media/imaging#putlayermask)
+documents `replace: true` as the default, which discards the existing mask when writing.
+Use `replace: false` to keep pixels outside the buffer in the initialized mask.
 
 ## Building the pixel data
 
@@ -60,8 +66,9 @@ through, 0 where it is hidden.
 
 ## The trap: the layer already has a mask
 
-Every new adjustment layer comes with a white mask. An agent wrote a full-canvas buffer into
-such a mask with `imaging.putLayerMask` (0 outside a small rectangle, real values inside,
+A new adjustment layer can already have a white mask, or a mask from an active selection
+(task-01054e). An agent wrote a full-canvas buffer into an existing white mask with
+`imaging.putLayerMask` (0 outside a small rectangle, real values inside,
 `targetBounds` from 0,0). Reading the mask back with `imaging.getLayerMask` gave the right
 values. But the image, checked with `ps_get_image`, still showed the adjustment outside the
 rectangle, as if the mask were still white there: a visible rectangular edge. Writing the
@@ -87,6 +94,12 @@ await action.batchPlay([{
 Reported by an agent (task-0b130a, Photoshop 27): delete, then `make` with `hideAll`, then
 `putLayerMask` worked on 8 adjustment layers, and the image updated. Not checked by the
 author.
+
+If the replacement is already an active selection, delete the old mask as above and
+create the new one with `revealSelection`. The descriptor is in `select-with-ai-inpaint-mask`,
+under “Use the selection”. In task-01054e this worked on an adjustment layer and on
+smart-object copies. Save the person's selection first if you need to change it to prepare
+the replacement. See `restore-the-persons-selection`.
 
 ### A shape: edit the mask with ordinary commands
 

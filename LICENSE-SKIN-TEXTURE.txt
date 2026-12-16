@@ -1,0 +1,145 @@
+FromPS / ToPS — Skin Texture WebAssembly Modules Binary License
+Copyright (c) 2026 FromPS / ToPS (dgl-10). All rights reserved.
+
+In Short (for convenience only; Sections 1-8 are the binding text and prevail)
+
+- These modules are not open source and are not covered by the repository's
+  Creative Commons license.
+- Use them free of charge inside PhotoshopHelper, for personal or paid work,
+  yourself or through your AI agent. Your results are yours.
+- Do not use them anywhere else: not on their own, not in another program,
+  plugin, website, or service, and not in a modified version of PhotoshopHelper
+  that you share with others.
+- Do not copy, port, or rebuild the formulas, by hand or with an AI tool.
+- You are welcome to check that the modules are safe and to publish what you
+  find.
+
+1. Covered Files and Scope
+
+This license applies exclusively to the four compiled WebAssembly modules located
+in `PhotoshopHelper/skin-texture/`:
+- `skin_formula_1.wasm`
+- `skin_formula_2.wasm`
+- `areola_formula_1.wasm`
+- `areola_formula_2.wasm`
+
+(collectively, the "Binaries").
+
+The Binaries are explicitly excluded from the repository's Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International License (`LICENSE`). They
+are distributed solely in compiled binary form. Their underlying source code
+remains closed and proprietary, and no license or rights to that source code
+are granted.
+
+This license covers the Binaries wherever a copy comes from (this repository, a
+fork, an installer, an installed copy, or anywhere else), under any file name,
+and any later version of them published without a different license.
+
+"Helper" means the PhotoshopHelper application published by the author at
+https://github.com/dgl-10/PhotoshopPlugin, as an official release or as a build
+you make from that source for your own use. Your own changes to such a build are
+fine as long as it remains PhotoshopHelper and you do not share it with the
+Binaries inside. A version that someone else publishes or hands out after
+modifying, renaming, or rebuilding it, and any other product made from its code,
+is not Helper, even where `LICENSE` allows that version to exist.
+
+2. Permitted Use (Personal and Commercial Creative Work)
+
+Subject to your compliance with this license, FromPS / ToPS (dgl-10) grants you
+a free, worldwide, non-exclusive, royalty-free right to download, install, and
+execute the unmodified Binaries solely as integrated within Helper, for both
+personal and commercial creative work, including paid client retouching and
+studio production.
+
+You may operate Helper yourself or through an AI agent, script, or other tool
+you connect to it, including through its MCP server, as long as Helper itself
+runs the Binaries and the work is your own, your studio's, or your clients'
+creative work. This does not include offering the function of the Binaries to
+others through an automated or hosted service.
+
+3. Output Ownership
+
+FromPS / ToPS (dgl-10) claims no ownership, copyright, royalties, attribution,
+or ShareAlike obligations over any textures, pixels, layers, masks, PSD files,
+or images generated or modified using the Binaries. You retain full rights to
+use, edit, publish, and sell your output artwork for personal or commercial
+purposes, subject only to your rights in your input material. The only limit this
+license places on output is Section 5(g); it does not affect your ownership or
+your right to sell your work.
+
+4. Security and Privacy Inspection Carve-Out
+
+Any user, independent security researcher, or automated/AI auditing tool is
+expressly permitted, without prior permission, to inspect, hash, validate, test
+in an isolated sandbox, and perform read-only static inspection of the Binaries
+— including inspecting WebAssembly imports, exports, sections, and sandbox
+behavior using tools such as `WebAssembly.Module.imports()`, `wasm-objdump`, or
+`wasm-tools` — solely to verify security, privacy, zero host imports, absence
+of network or filesystem access, and lack of malicious behavior, and to publish
+objective verification findings (such as checksums, import/export listings, and
+safety verdicts). Good-faith inspection within this scope will not be treated as
+a breach of this license.
+
+5. Restrictions
+
+Except as expressly permitted in Section 2, Section 4, or Section 6, you may
+not:
+(a) extract the Binaries or run them outside Helper for any purpose, including
+    personal use, or load, embed, wrap, or include them in any other software,
+    plugin, library, website, or hosted/SaaS service, including a modified or
+    renamed version of Helper that is shared with others;
+(b) sell, rent, lease, sublicense, or redistribute the Binaries;
+(c) modify, patch, or create derivative works of the Binaries;
+(d) reverse engineer, decompile, disassemble, translate, or analyze the
+    Binaries for the purpose of extracting, reconstructing, copying, porting,
+    publishing, or reusing the underlying texture-generation formulas,
+    algorithms, parameters, or source code, or creating competing or derivative
+    implementations — except solely as expressly permitted for security and
+    privacy verification in Section 4, or to the extent expressly permitted by
+    mandatory applicable law notwithstanding this limitation (such as statutory
+    observation or interoperability rights under EU Directive 2009/24/EC
+    Articles 5–6 or 17 U.S.C. § 1201(f));
+(e) remove or alter any copyright or license notices accompanying the Binaries;
+(f) use Helper as a hidden engine or backend that supplies the function of the
+    Binaries to other people, another product, or a hosted service;
+(g) generate or use output in order to reconstruct the formulas, or to train or
+    tune a model or other generator meant to imitate them, except to the extent
+    mandatory applicable law expressly permits it.
+
+These restrictions apply equally when an AI tool or another person does the work
+for you.
+
+Any use not permitted by Section 2, Section 4, Section 6, or mandatory
+applicable law is unauthorized. The author will treat it as infringement and may
+demand removal and seek legal remedies. Being able to download the files is not
+permission to use them elsewhere.
+
+6. GitHub Repository and Contributor Harmony
+
+Nothing in this license restricts viewing or forking the repository unmodified
+on GitHub as permitted under GitHub's Terms of Service. Contributors may keep
+the unmodified Binaries in a local clone or GitHub fork solely to build, run,
+test, or contribute to FromPS / ToPS (`PhotoshopHelper`), provided the Binaries
+remain accompanied by this license and are not extracted or redistributed
+standalone or in third-party distributions outside FromPS / ToPS.
+
+A fork kept for contributing may hold your code changes next to the unmodified
+Binaries. This does not allow you to publish or hand out builds or releases of a
+modified Helper with the Binaries inside, under any name: remove them first.
+
+7. Disclaimer of Warranty and Limitation of Liability
+
+THE BINARIES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY
+APPLICABLE LAW, THE AUTHOR SHALL NOT BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR INABILITY TO USE THE BINARIES.
+
+8. Termination and Contact
+
+This license terminates automatically if you breach its restrictions; upon
+termination, you must stop using the Binaries and delete all copies of them. For
+separate commercial or standalone licensing inquiries, contact the maintainer via
+the project's GitHub repository:
+https://github.com/dgl-10/PhotoshopPlugin

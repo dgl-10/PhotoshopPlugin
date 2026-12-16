@@ -162,7 +162,7 @@ test('recipe skin_v2 end-to-end with selection mask source', async t => {
     assert.equal(startAns.json.recipe_id, 'skin_v2');
     assert.ok(startAns.json.formulas.formula_1);
     assert.ok(startAns.json.formulas.formula_2);
-    assert.equal(startAns.json.formulas.formula_3, undefined, 'Formula 3 (Astra) is no longer part of the recipe');
+    assert.equal(startAns.json.formulas.formula_3, undefined, 'Formula 3 is no longer part of the recipe');
 
     // Wait for ready
     const readyStatus = await harness.waitForPhase(taskId, jobId, 'ready');
@@ -199,6 +199,12 @@ test('recipe skin_v2 end-to-end with selection mask source', async t => {
     assert.ok(f1Group);
     assert.equal(f2Group.visible, false);
     assert.equal(f1Group.visible, true);
+    // Author's decision of 10 December 2026: the Formula 2 group starts at 75%, Formula 1 and Skin at 100%.
+    assert.equal(f2Group.opacity, 75);
+    assert.equal(f1Group.opacity, 100);
+    assert.equal(harness.fake.findLayerById(f2Group.id).opacity, 75);
+    assert.equal(harness.fake.findLayerById(f1Group.id).opacity, 100);
+    assert.equal(structure.mainGroup.opacity, 100);
     assert.equal(structure.subgroups.find(g => g.name === 'Formula 3'), undefined);
 
     // Inspect actual DOM order and per-formula layer names, independently of the report.
@@ -388,6 +394,55 @@ test('recipe scene guard rejects indirect old-layer changes and history rollback
     }
     assert.equal(harness.fake.findLayerByName('Group 29 - Protected'), protectedGroup);
     assert.equal(harness.fake.findLayerByName('Skin ' + start.json.job_id), null);
+});
+
+test('recipe scene guard accepts a document whose only layer is the locked Background', async t => {
+    for (const changeBackground of [false, true]) {
+        const harness = makeHarness(t, {
+            document: {
+                width: 400,
+                height: 400,
+                hasSelection: true,
+                selection: { x: 20, y: 20, width: 50, height: 50 },
+                layerTree: [{ name: 'Background', kind: 'pixel', isBackgroundLayer: true }]
+            }
+        });
+        const background = harness.fake.doc.layers[0];
+        // Photoshop reports no mask density or feather here until a second layer exists.
+        assert.equal(Number.isNaN(background.layerMaskDensity), true);
+        assert.equal(background.layerMaskFeather, undefined);
+
+        const taskId = await harness.startTask();
+        const start = await harness.call('ps_skin_texture_start', {
+            task_id: taskId,
+            request_id: 'lone-background',
+            recipe: 'skin_v2',
+            rect: { x: 20, y: 20, width: 50, height: 50 },
+            px_per_mm: 4.0
+        });
+        await harness.waitForPhase(taskId, start.json.job_id, 'ready');
+        if (changeBackground) {
+            // A density that really differs from the default must still be caught.
+            harness.fake.state.mutateExistingLayerOnMaskRead = {
+                layerId: background.id, property: 'layerMaskDensity', value: 50, applied: false
+            };
+        }
+        const answer = await harness.call('ps_skin_texture_apply', {
+            task_id: taskId,
+            job_id: start.json.job_id,
+            mask_source: { kind: 'selection' }
+        });
+
+        if (changeBackground) {
+            assert.equal(answer.isError, true);
+            assert.equal(answer.json.apply.code, 'EXISTING_LAYERS_CHANGED');
+            continue;
+        }
+        assert.equal(answer.isError, false, answer.text);
+        assert.equal(answer.json.apply.state, 'applied');
+        assert.equal(background.layerMaskDensity, 100);
+        assert.equal(background.layerMaskFeather, 0);
+    }
 });
 
 test('recipe skin_v2 end-to-end with layer_mask source', async t => {
@@ -919,6 +974,7 @@ test('R3: next_step messages for ready and applied skin_v2 include Undo and idem
     });
     assert.equal(rApply.json.phase, 'applied');
     const nextStep = rApply.json.next_step;
+    assert.match(nextStep, /masks made by an agent are approximate/, 'also for a job without body_part');
     assert.ok(nextStep.includes('Skin texture recipe applied'));
     assert.match(nextStep, /visible Formula 1 \(Pores, Unevenness\)/);
     assert.match(nextStep, /hidden Formula 2 \(Pores, Furrows\)/);

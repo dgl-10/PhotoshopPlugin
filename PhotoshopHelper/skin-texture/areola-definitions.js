@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * Public metadata for the two nipple and areola micro-relief variants (task20; the GPT-6 variant was removed in task28).
+ * Public metadata for the two nipple and areola micro-relief variants (task20; one earlier variant was removed in task28).
  *
- * The binaries are private local assets, exactly like the skin formulas: they are not kept in
- * git and not packed into the installer. This module contains no formula mathematics, only the
- * pins and the presentation the Photoshop write has to reproduce:
+ * The compiled .wasm binaries ship in this repository and the installer under
+ * LICENSE-SKIN-TEXTURE.txt while formula source code remains private. This module contains no
+ * formula mathematics, only the pins and the presentation the Photoshop write has to reproduce:
  * - which SkinBench variant, version and SHA-256 each Photoshop group is computed by;
  * - the variant's own layer ids, names, blend mode and opacity (contract section 10), top first.
  *
@@ -13,10 +13,10 @@
  * never a silent replacement: a different file on disk is refused by its SHA-256.
  *
  * Group names follow the face formulas, updated by the author's decision of 22 November 2026:
- * "Areola Formula 1/2" in the same order and with the same authors as Formula 1/2 of the skin
- * recipe (formula-definitions.js): 1 is Fable (Claude), 2 is Gemini 4.
- * Variant, version and SHA-256 of each group are in the job result and the job log. Labels name the
- * models in messages, in Latin letters like the layer names.
+ * "Areola Formula 1/2" in the same order as Formula 1/2 of the skin recipe
+ * (formula-definitions.js).
+ * Variant, version and SHA-256 of each group are in the job result and the job log. Labels repeat the
+ * group names.
  */
 
 /** Recipe id of a job that computes areolas only, without the general skin formulas. */
@@ -38,21 +38,21 @@ const STANDARD_LAYERS = Object.freeze([
 ]);
 
 // Order is the Photoshop panel order, top to bottom, and the order of computation.
-// Author's decision of 3 December 2026: Fable starts visible as "Areola Formula 1";
-// Gemini stays "Areola Formula 2", hidden for comparison.
+// Author's decision of 3 December 2026: Areola Formula 1 starts visible;
+// Areola Formula 2 stays hidden for comparison.
 const AREOLA_DEFINITIONS = Object.freeze({
-    areola_fable: Object.freeze({
-        id: 'areola_fable', version: AREOLA_GENERATION, name: 'Areola Formula 1', label: 'Fable', visible: true,
-        variant: 'fable_areola_v2', variantVersion: '2.0.0', fileName: 'fable_areola.wasm', areolaInput: 2,
-        sha256: 'acb16f9f2d8d8e5e86f40fb258f6d3f94dcb25110d15681777e7b7033e8a61c4',
+    areola_formula_1: Object.freeze({
+        id: 'areola_formula_1', version: AREOLA_GENERATION, name: 'Areola Formula 1', label: 'Areola Formula 1', visible: true,
+        variant: 'areola_formula_1', variantVersion: '2.0.0', fileName: 'areola_formula_1.wasm', areolaInput: 2,
+        sha256: 'ebbf404fb63cc1154cbf92db0e7fc767582e1a47d58bcafc0b4861c21c7d999b',
         layers: STANDARD_LAYERS
     }),
-    areola_gemini: Object.freeze({
-        id: 'areola_gemini', version: AREOLA_GENERATION, name: 'Areola Formula 2', label: 'Gemini', visible: false,
+    areola_formula_2: Object.freeze({
+        id: 'areola_formula_2', version: AREOLA_GENERATION, name: 'Areola Formula 2', label: 'Areola Formula 2', visible: false,
         // Mirrors the SkinBench manifest. A successor uses the same host path by updating its
         // pin and declaring areolaInput: 2 in this definition.
-        variant: 'gemini4_areola_v2', variantVersion: '2.0.0', fileName: 'gemini4_areola.wasm', areolaInput: 2,
-        sha256: '8ca0fd9f6459e30b7bb43f7dd9391f397fa7a925a18728f1ed9d306101cda46a',
+        variant: 'areola_formula_2', variantVersion: '2.0.0', fileName: 'areola_formula_2.wasm', areolaInput: 2,
+        sha256: '24110cee41632ce99b9feae66a89b850c868ce5af2ae6f463440e0192c794a93',
         layers: STANDARD_LAYERS
     })
 });

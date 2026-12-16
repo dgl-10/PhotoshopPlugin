@@ -27,7 +27,10 @@ function createAgentRouter({ service, port, openAssistWindow }) {
     const router = express.Router();
 
     router.get('/state', (req, res) => {
-        res.json(service.getState());
+        // Preserve the complete response for existing clients unless a UI explicitly opts out.
+        res.json(service.getState({
+            includeKnowledgeBase: req.query?.includeKnowledgeBase !== 'false'
+        }));
     });
 
     router.post('/stop', (req, res) => {

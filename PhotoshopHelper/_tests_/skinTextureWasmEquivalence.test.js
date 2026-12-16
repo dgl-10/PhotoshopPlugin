@@ -11,11 +11,17 @@ const adapter = require('../skin-texture/core-adapter');
 const exchange = require('../skin-texture/exchange');
 const faceMap = require('../skin-texture/face-map');
 const { FORMULA_DEFINITIONS } = require('../skin-texture/formula-definitions');
+const { AREOLA_DEFINITIONS } = require('../skin-texture/areola-definitions');
 const { missingBinaryReason, runWorker } = require('./skinTextureTestSupport');
 const { FORMULAS, CASES, independentRequest } = require('./skinTextureEquivalenceCases');
 const FIXTURE_FILE = path.join(__dirname, 'fixtures', 'skin-v2-checksums.json');
 const BENCH_ROOT = process.env.SKINBENCH_ROOT || path.resolve(__dirname, '../../../SkinBench');
 const RUNNER_FILE = path.join(BENCH_ROOT, 'variants', 'runner.js');
+// SkinBench keeps its own folder names; its build script for Helper holds the table.
+const BENCH_BUILD_FILE = path.join(BENCH_ROOT, 'variants', 'build-helper.js');
+const benchVariantDir = name => path.join(BENCH_ROOT, 'variants', require(BENCH_BUILD_FILE).FORMULAS[name]);
+// Layer ids differ between the bench build and the Helper build of one formula; names do not.
+const benchLayer = (layers, sourceId) => layers.find(layer => layer.name.toLowerCase() === sourceId);
 
 // Integrity tests run even in a fresh checkout, where the private files are absent.
 for (const formula of FORMULAS) {
@@ -25,12 +31,31 @@ for (const formula of FORMULAS) {
     });
 }
 
-test('private formulas stay outside Git and the installer', () => {
+test('release formulas are not gitignored, ship unpacked with binary license, and have zero Wasm imports', () => {
     const root = path.resolve(__dirname, '../..');
-    const tracked = execFileSync('git', ['ls-files', '*.wasm'], { cwd: root, encoding: 'utf8' });
-    assert.equal(tracked.trim(), '', 'no private binary is tracked');
-    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\*\.wasm\s*$/m);
-    assert.ok(require('../package.json').build.files.includes('!skin-texture/*.wasm'));
+    const pkg = require('../package.json');
+    const allModules = [...Object.values(FORMULA_DEFINITIONS), ...Object.values(AREOLA_DEFINITIONS)];
+    for (const modDef of allModules) {
+        const relPath = path.join('PhotoshopHelper', 'skin-texture', modDef.fileName).replace(/\\/g, '/');
+        let ignored = true;
+        try {
+            execFileSync('git', ['check-ignore', '-q', relPath], { cwd: root });
+        } catch (error) {
+            // git check-ignore exits 1 when the path is not ignored.
+            if (error.status === 1) ignored = false;
+            else throw error;
+        }
+        assert.equal(ignored, false, `${relPath} must not be ignored by .gitignore`);
+
+        const bytes = fs.readFileSync(path.join(__dirname, '../skin-texture', modDef.fileName));
+        loader.verifyWasmBytes(bytes, modDef.id);
+        assert.equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length, 0, `${modDef.fileName} must declare 0 imports`);
+    }
+    assert.doesNotMatch(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\*\.wasm\s*$/m);
+    assert.equal(pkg.build.files.includes('!skin-texture/*.wasm'), false);
+    assert.equal(pkg.build.files.includes('!dist/**'), true);
+    assert.equal(Array.isArray(pkg.build.asarUnpack) && pkg.build.asarUnpack.includes('skin-texture/**/*'), true);
+    assert.equal(pkg.build.extraFiles.some(entry => entry && entry.to === 'LICENSE-SKIN-TEXTURE.txt'), true);
 });
 
 test('pinned face fixtures exercise changed bytes across both formulas', () => {
@@ -97,17 +122,18 @@ test('worker matches pinned SkinBench CRC/FNV at four scales, offsets, seeds and
 
 // A read-only external runner is an additional oracle, while the pinned test above remains
 // usable on machines with only Helper and its private development assets.
-test('actual product worker bytes equal SkinBench runVariant on independent requests', { skip: missingBinaryReason() || (!fs.existsSync(RUNNER_FILE) && `SkinBench runner missing: ${RUNNER_FILE}`) }, async () => {
+test('actual product worker bytes equal SkinBench runVariant on independent requests', { skip: missingBinaryReason() || (!fs.existsSync(RUNNER_FILE) && `SkinBench runner missing: ${RUNNER_FILE}`)
+        || (!fs.existsSync(BENCH_BUILD_FILE) && `SkinBench build table missing: ${BENCH_BUILD_FILE}`) }, async () => {
     const { runVariant } = require(RUNNER_FILE);
     for (const config of CASES) {
         const checked = adapter.checkRequestShape({ rect: config.rect, px_per_mm: config.pxPerMm, params: config.params, ...(config.fields ? { fields: config.fields } : {}) });
         const normalized = adapter.normalizeForDocument(checked, config.document);
         const actual = await runWorker(normalized.coreParams, config.rect, config.document);
         for (const formula of FORMULAS) {
-            const expected = await runVariant(path.join(BENCH_ROOT, 'variants', formula.variant), independentRequest(config, formula.id));
+            const expected = await runVariant(benchVariantDir(formula.variant), independentRequest(config, formula.id));
             assert.equal(expected.layers.length, Object.keys(formula.layers).length);
             for (const [output, sourceId] of Object.entries(formula.layers)) {
-                const reference = expected.layers.find(layer => layer.id === sourceId);
+                const reference = benchLayer(expected.layers, sourceId);
                 assert.ok(reference, sourceId);
                 const decoded = exchange.decode(actual.files[output]);
                 assert.deepEqual(Buffer.from(decoded.payload), Buffer.from(reference.data), `${config.id}: ${output} actual bytes`);
@@ -121,6 +147,7 @@ test('actual product worker bytes equal SkinBench runVariant on independent requ
 const EXAMPLES_FILE = path.join(BENCH_ROOT, 'face-map', 'examples.json');
 test('examples.json frontal and turn match SkinBench v2, v1 without points, and exact Face Map SHA-256', {
     skip: missingBinaryReason() || (!fs.existsSync(RUNNER_FILE) && `SkinBench runner missing: ${RUNNER_FILE}`)
+        || (!fs.existsSync(BENCH_BUILD_FILE) && `SkinBench build table missing: ${BENCH_BUILD_FILE}`)
         || (!fs.existsSync(EXAMPLES_FILE) && `SkinBench examples missing: ${EXAMPLES_FILE}`)
 }, async () => {
     const { runVariant } = require(RUNNER_FILE);
@@ -167,9 +194,9 @@ test('examples.json frontal and turn match SkinBench v2, v1 without points, and 
                         zone: 'cheek',
                         ...(withFace ? { fields: { face: example.face } } : {})
                     };
-                    const expectedV2 = await runVariant(path.join(BENCH_ROOT, 'variants', formula.variant), req);
+                    const expectedV2 = await runVariant(benchVariantDir(formula.variant), req);
                     for (const [output, sourceId] of Object.entries(formula.layers)) {
-                        const refV2 = expectedV2.layers.find(layer => layer.id === sourceId);
+                        const refV2 = benchLayer(expectedV2.layers, sourceId);
                         assert.ok(refV2, `${tag} ${sourceId}`);
                         const decoded = exchange.decode(actual.files[output]);
                         assert.deepEqual(Buffer.from(decoded.payload), Buffer.from(refV2.data), `${tag} ${output} v2 bytes`);
@@ -177,8 +204,10 @@ test('examples.json frontal and turn match SkinBench v2, v1 without points, and 
                     if (!withFace && v1Dirs[formula.id]) {
                         const expectedV1 = await runVariant(v1Dirs[formula.id], req);
                         for (const [output, sourceId] of Object.entries(formula.layers)) {
-                            const refV1 = expectedV1.layers.find(layer => layer.id === sourceId);
-                            assert.ok(refV1, `${tag} v1 ${sourceId}`);
+                            // The old v1 bench folder keeps its own layer ids. Pair by the Photoshop layer name.
+                            const layerName = sourceId === 'furrows' ? 'Furrows' : 'Pores';
+                            const refV1 = expectedV1.layers.find(layer => layer.name === layerName);
+                            assert.ok(refV1, `${tag} v1 ${layerName}`);
                             const decoded = exchange.decode(actual.files[output]);
                             assert.deepEqual(Buffer.from(decoded.payload), Buffer.from(refV1.data), `${tag} ${output} v1 compatibility bytes`);
                         }

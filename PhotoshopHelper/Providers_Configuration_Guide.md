@@ -59,6 +59,7 @@
      - 9.4.3 [`image_optimizer_mp`](#943-image_optimizer_mp)
      - 9.4.4 [`image_optimizer_by_min_size`](#944-image_optimizer_by_min_size)
      - 9.4.5 [`convert_mask_to_alpha`](#945-convert_mask_to_alpha)
+     - 9.4.6 [`ensure_mask_png`](#946-ensure_mask_png)
    - 9.5 [Preprocessor Output Variables](#95-preprocessor-output-variables)
 10. [The `depends_on` Pattern — Dynamic Configuration](#10-the-depends_on-pattern--dynamic-configuration)
 11. [Server-Side Processing Flow](#11-server-side-processing-flow)
@@ -1478,6 +1479,30 @@ Unlike the `image_get_size*` preprocessors that only *calculate* dimensions, thi
         "filter_by": "{{mask_image}}",
         "filter_type": "not_empty"
     }
+}
+```
+
+#### 9.4.6 `ensure_mask_png`
+
+**Purpose:** Ensures `mask_image` is encoded as a lossless PNG (`image/png`) without altering its pixel colors or converting it to alpha transparency. Required by APIs that strictly require lossless PNG masks (e.g., Google Gemini `MASK` inputs) when Photoshop UXP or caller inputs provide a JPEG/WebP mask (including JPEG bytes carrying a `data:image/png` header).
+
+**Behavior:**
+- Skips when `mask_image` is absent, `image_format` is `"file_path"`, or `mask_image` is an `http://` / `https://` URL.
+- Inspects the actual binary magic bytes (`89 50 4E 47`) rather than trusting Data URI headers; returns unchanged (`null`) if already a valid PNG.
+- Otherwise decodes the mask and re-packs it as `image/png`, which also updates `{{mask_image_mime}}` to `"image/png"`.
+
+| Argument | Type | Default | Description |
+|----------|------|---------|-------------|
+| `filter_by` | `string` | — | Optional filter value for conditional execution (see §9.3). |
+| `filter_type` | `string` | — | Optional filter comparison type. |
+| `values` | `string`/`array` | — | Optional reference value(s) for filter comparison. |
+
+**Returns modified images:** When conversion is needed, returns the re-encoded PNG `mask_image`, replacing the original mask in the pipeline while keeping `source_image` and `reference_images` unchanged.
+
+**Typical usage:**
+```jsonc
+{
+    "name": "ensure_mask_png"
 }
 ```
 

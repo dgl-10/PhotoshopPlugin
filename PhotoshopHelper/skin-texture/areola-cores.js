@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Identity and availability of the two private areola binaries (task20).
+ * Identity and availability of the two pinned areola WebAssembly binaries (task20).
  *
  * The check is separate from availability.js on purpose: the skin recipe keeps working when an
  * areola binary is missing, and only a request with areolas is refused, naming the variant and
@@ -13,7 +13,7 @@ const { AREOLA_DEFINITIONS } = require('./areola-definitions');
 /**
  * Verify one binary on disk and describe it in the same shape as the skin formula identities.
  *
- * @param {string} id - Areola variant key, e.g. "areola_fable".
+ * @param {string} id - Areola variant key, e.g. "areola_formula_1".
  * @returns {object}
  * @throws {Error} Missing file or SHA-256 mismatch, with the file name.
  */

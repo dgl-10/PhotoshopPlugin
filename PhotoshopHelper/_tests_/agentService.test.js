@@ -94,6 +94,32 @@ test('the service state contains the MCP task surface only', context => {
     assert.equal('rollback' in service, false, 'the removed rollback surface must not return');
 });
 
+test('UI state can omit the knowledge base without scanning it, while the default stays complete', context => {
+    const { service } = makeService(context);
+    let listArticlesCalls = 0;
+    service.knowledgeBase.listArticles = () => {
+        listArticlesCalls++;
+        return [{ id: 'first' }, { id: 'second' }];
+    };
+
+    const completeState = service.getState();
+    assert.equal(completeState.knowledgeBase.articles, 2);
+    assert.ok(completeState.knowledgeBase.userDir);
+    assert.equal(listArticlesCalls, 1);
+
+    const nullOptionsState = service.getState(null);
+    assert.equal(nullOptionsState.knowledgeBase.articles, 2);
+    assert.equal(listArticlesCalls, 2, 'null options must preserve the complete default state');
+
+    const uiState = service.getState({ includeKnowledgeBase: false });
+    assert.equal(Object.hasOwn(uiState, 'knowledgeBase'), false);
+    assert.equal(listArticlesCalls, 2, 'the opt-out must skip article enumeration entirely');
+
+    const laterDefaultState = service.getState();
+    assert.equal(laterDefaultState.knowledgeBase.articles, 2);
+    assert.equal(listArticlesCalls, 3, 'a later full state must still use the live article list');
+});
+
 test('MCP work requires no configuration for launching a command-line agent', async context => {
     const bridge = {
         getConnectedClients: () => 1,

@@ -978,17 +978,20 @@ a.btn-download:visited {
   padding: 8px;
 }
 .card.params-open .card-params-pop { display: block; }
-/* Filenames and measured image properties wrap within the same Info panel. */
+/* Result details wrap within the Info panel, including long provider prompt text. */
 .card-info-file,
-.card-info-dimensions {
+.card-info-dimensions,
+.card-info-enhanced-prompt {
   margin-bottom: 8px;
   font-size: 11px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .card-info-file:last-child,
-.card-info-dimensions:last-child { margin-bottom: 0; }
+.card-info-dimensions:last-child,
+.card-info-enhanced-prompt:last-child { margin-bottom: 0; }
 .card-info-file strong { font-weight: 800; }
+.card-info-enhanced-prompt > div { white-space: pre-wrap; }
 .card-params-json {
   margin: 0;
   font-size: 10px;

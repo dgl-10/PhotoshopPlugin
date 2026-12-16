@@ -285,6 +285,13 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
     }
 
     function makeLayer(doc, name, kind = 'pixel', props = {}) {
+        let maskDensity = props.layerMaskDensity !== undefined ? props.layerMaskDensity : 100;
+        let maskFeather = props.layerMaskFeather !== undefined ? props.layerMaskFeather : 0;
+        // Measured in Photoshop 25.3.1 on 13 December 2026: while the locked Background is the only
+        // layer of the document, its mask density reads NaN and its feather undefined. Both read as
+        // the ordinary 100 and 0 as soon as a second layer exists.
+        const isLoneBackground = () => layer.isBackgroundLayer && Array.isArray(doc.layers)
+            && doc.layers.length === 1 && doc.layers[0] === layer;
         const layer = {
             id: nextLayerId++,
             name,
@@ -308,8 +315,10 @@ function createFakePhotoshop({ dataFolder, document = {} }) {
             // reads `layer.userMaskLinked !== false`. Pass false to build an
             // already-unlinked mask; the re-write must not force that one back on.
             userMaskLinked: props.userMaskLinked !== false,
-            layerMaskDensity: props.layerMaskDensity !== undefined ? props.layerMaskDensity : 100,
-            layerMaskFeather: props.layerMaskFeather !== undefined ? props.layerMaskFeather : 0,
+            get layerMaskDensity() { return isLoneBackground() ? NaN : maskDensity; },
+            set layerMaskDensity(value) { if (Number.isFinite(value)) maskDensity = value; },
+            get layerMaskFeather() { return isLoneBackground() ? undefined : maskFeather; },
+            set layerMaskFeather(value) { if (Number.isFinite(value)) maskFeather = value; },
             layers: kind === 'group' ? [] : undefined,
             // task35: Photoshop reports the Background layer through this flag.
             isBackgroundLayer: props.isBackgroundLayer === true,

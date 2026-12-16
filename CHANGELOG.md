@@ -2,6 +2,28 @@
 
 All notable changes to **FromPS / ToPS** and **PhotoshopHelper** are documented in this file.
 
+## [Unreleased]
+
+### 💬 What's New & Feedback
+- **What's New**: Added a window showing the latest news and release updates.
+- **Feedback**: Added a feedback form.
+
+### 🌐 WebHelper
+- **Source Overlay**: Added a **Source overlay** toggle with an opacity slider to compare the generated result against the original image.
+- **Recent Providers**: Added **Recents** to the model selector to quickly switch back to recently used providers and their settings.
+
+### 🎨 Photoshop Plugin
+- **General**: Improvements to the Photoshop plugin.
+
+### 🧩 New Providers & AI Integrations
+- **Google Nano Banana**: Added **Nano Banana 3** alongside **Nano Banana 2 / 2.1 / Pro / 2 Lite** via Google API Key — a great way to use the free monthly API credits included with the Google Developer Program for Gemini subscribers.
+- **Seedream v5.5**: Added Seedream v5.5 via Fal.ai API key.
+- **GPT-Image 2.6**: Added GPT-Image 2.6 via Open AI API Key.
+- **Flux 3**: Added Flux 3 via BFL API Key. 
+
+### 🧪 Experimental Features
+- **Procedural Skin Texture**: Experimental feature that applies skin texture locally, currently available only through MCP.
+
 ## [1.3.6]
 
 ### 🛠️ Improvements & Maintenance

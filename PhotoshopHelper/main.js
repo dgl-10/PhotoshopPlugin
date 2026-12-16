@@ -77,11 +77,14 @@ const { generate } = require('./apiGenerator');
 const { loadProvidersCatalog, findMissingEnvKeys } = require('./providers-catalog');
 const { createCatalogUpdater } = require('./providers-updater');
 const { createKbUpdater } = require('./kb-updater');
+const { createNewsUpdater } = require('./feedback/news-updater');
 const { LOCAL_API_PREFIX, createLocalGenerationRouter, createLocalGenerationService } = require('./localGenerationApi');
 const { listClientProviders } = require('./providers-discovery');
 const { createAuthMiddleware, createSameOriginCorsMiddleware, createPasswordGate, isSameOriginRequest, maskAuthorizationHeader, requestHasToken } = require('./auth');
-const { writePairingFile } = require('./plugin-pairing');
-const { getPluginToken, regeneratePluginToken, getLocalApiToken, regenerateLocalApiToken, saveTokenToUserEnvironment, getTokenFromUserEnvironment, isAgentJournalEnabled, setAgentJournalEnabled, isAgentSeen, markAgentSeen } = require('./user-settings');
+const { writePairingFile, findPluginDataFolders } = require('./plugin-pairing');
+const { sweepOrphansInFolders } = require('./skin-texture/exchange-files');
+const { DEFAULT_OPTIONS: SKIN_TEXTURE_DEFAULT_OPTIONS } = require('./skin-texture/job-manager');
+const { getPluginToken, regeneratePluginToken, getLocalApiToken, regenerateLocalApiToken, saveTokenToUserEnvironment, getTokenFromUserEnvironment, isAgentJournalEnabled, setAgentJournalEnabled, isAgentSeen, markAgentSeen, getSkinTextureNoticeState, saveSkinTextureNoticeState } = require('./user-settings');
 const { createWsBridgeServer } = require('./ws-bridge');
 const { createMcpRouter } = require('./mcp-server');
 const { createAgentService, resolveAgentPaths } = require('./agent');
@@ -107,6 +110,19 @@ const {
 const { getConfigPaths } = require('./setup/config-paths');
 const { handleFirstRun, openSetupWindow, setPairingRefresher } = require('./setup/first-run');
 const { trackUsage, isEnabled: isDonationEnabled, openLicenseActivationWindow } = require('./donation-manager');
+const {
+    registerWhatsNewMediaScheme,
+    registerWhatsNewMediaHandler,
+    showWhatsNewIfDue,
+    openWhatsNewFromTray,
+    getWhatsNewTrayLabel,
+    setTrayMenuUpdater,
+    setNewsSyncTrigger,
+    onBackgroundNewsSyncComplete,
+    onUserActivity
+} = require('./feedback/whats-new-window');
+const { createActivityTickDispatcher } = require('./feedback/whats-new-logic');
+const { buildFeedbackMenuItem } = require('./feedback/feedback-menu');
 const { initializeAutoUpdater, cleanupAutoUpdater, getUpdaterMenuItem, getUpdateStatus, getUpdateAlert } = require('./updater');
 const { WINDOWS_AUTO_START_NAME, interpretAutoStartSettings } = require('./auto-start');
 
@@ -157,6 +173,9 @@ function loadNebulaSecrets() {
 loadNebulaSecrets();
 /////////////////////////////////////////////////////////////////////////////////////////////////
 
+// Register custom media scheme for What's New images before app.whenReady().
+registerWhatsNewMediaScheme();
+
 // Application constants
 const packageJson = require('./package.json');
 const PORT = 18345;
@@ -184,6 +203,7 @@ let localApiToken = '';
 // started still receives its token without the user restarting anything.
 const PAIRING_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 let pairingRefreshTimer = null;
+let skinTextureOrphanSweepTimer = null;
 
 // WebSocket bridge server for plugin ↔ Helper bidirectional communication.
 // Runs on a separate port (18346) alongside the main HTTP server.
@@ -251,10 +271,13 @@ function initAgentService() {
         idleWithoutTaskMs: resolveAgentLineIdleTimeoutMs(),
         helperVersion: VERSION,
         logger: log,
-        trackUsage,
-        // The installed Helper ships without formulas.wasm: the skin texture tools stay
-        // published but answer that the feature is in development.
-        skinTexture: { inDevelopment: app.isPackaged }
+        trackUsage: (ticks = 1) => recordUserActivity(ticks),
+        // Installed builds ship the verified, import-free skin texture WebAssembly modules.
+        skinTexture: {},
+        skinTextureNotice: {
+            loadState: getSkinTextureNoticeState,
+            saveState: saveSkinTextureNoticeState
+        }
     });
 
     initAssistWindow({ agentService, port: PORT });
@@ -281,6 +304,18 @@ const catalogUpdater = createCatalogUpdater({ logger: log });
 
 // Keeps the author knowledge base current from the repository on the same schedule.
 const kbUpdater = createKbUpdater({ logger: log });
+
+// Keeps the "What's New" feed catalog and top 3 posts synced from the repository on the same schedule.
+const newsUpdater = createNewsUpdater({
+    logger: log,
+    onResult: result => {
+        void onBackgroundNewsSyncComplete(result);
+    }
+});
+
+// Runs on every user activity tick: donation tracking settles first (for collision guard),
+// and What's New still fires even when usageTrackingEnabled is false or tracking throws.
+const recordUserActivity = createActivityTickDispatcher({ trackUsage, onUserActivity });
 
 // WebHelper specific globals
 global.tasks = {};
@@ -740,6 +775,19 @@ function updateTrayMenu() {
         }
     );
 
+    // Feedback: a submenu with the form (no GitHub account needed) and GitHub Issues. It is a
+    // separate item from the support item below on purpose.
+    menuTemplate.push(
+        { type: 'separator' },
+        buildFeedbackMenuItem({ logger: log })
+    );
+
+    // What's New: opens the window at any time. Its checkbox stops the automatic opening after an update.
+    menuTemplate.push({
+        label: getWhatsNewTrayLabel(),
+        click: () => openWhatsNewFromTray(VERSION)
+    });
+
     //if (await isDonationEnabled()) {
     menuTemplate.push(
         { type: 'separator' },
@@ -1090,7 +1138,7 @@ function startHttpServer() {
                 ? getRuntimeCliImageProvider()
                 : null
         ),
-        onGenerationAccepted: () => trackUsage(2)
+        onGenerationAccepted: () => recordUserActivity(2)
     });
 
     // MCP server — the entry point for CLI agents (Claude Code, Codex, Grok, Antigravity),
@@ -1148,7 +1196,7 @@ function startHttpServer() {
 
     // POST /api/clipboard/copy - Copy image to clipboard
     expressApp.post('/api/clipboard/copy', (req, res) => {
-        trackUsage();
+        void recordUserActivity();
         try {
             const { image } = req.body;
 
@@ -1210,7 +1258,7 @@ function startHttpServer() {
 
     // GET /api/clipboard/paste - Read image from clipboard
     expressApp.get('/api/clipboard/paste', (req, res) => {
-        trackUsage();
+        void recordUserActivity();
         try {
             const image = clipboard.readImage();
 
@@ -1240,7 +1288,7 @@ function startHttpServer() {
 
     // POST /api/drag/start - Start drag and drop operation (supports multiple images)
     expressApp.post('/api/drag/start', (req, res) => {
-        trackUsage();
+        void recordUserActivity();
         try {
             // Support both single image and array of images
             let images = req.body.images || [];
@@ -1704,7 +1752,7 @@ function startHttpServer() {
 
     // POST /api/webhelper/generate - Launch API generation
     expressApp.post('/api/webhelper/generate', async (req, res) => {
-        trackUsage(2);
+        void recordUserActivity(2);
         const { taskId, providerId, num_images, aspect_ratio, params, referenceImages, use_mask, force_separate_requests } = req.body;
 
         try {
@@ -1883,10 +1931,15 @@ app.whenReady().then(async () => {
     log.info('Starting app initialization...');
 
     try {
+        registerWhatsNewMediaHandler();
+        setTrayMenuUpdater(() => updateTrayMenu());
+        setNewsSyncTrigger(() => newsUpdater.checkNow());
+
         log.info('Initializing auto updater...');
         initializeAutoUpdater(() => updateTrayMenu(), () => {
             void catalogUpdater.checkNow();
             void kbUpdater.checkNow();
+            void newsUpdater.checkNow();
             runWebhelperTempCleanup();
         });
 
@@ -1910,8 +1963,32 @@ app.whenReady().then(async () => {
         log.info('Creating tray icon...');
         await createTray();
 
+        // Shown once, to people who have just updated; a fresh install has its wizard.
+        void showWhatsNewIfDue(VERSION);
+
         log.info('Building the document agent...');
         initAgentService();
+
+        const startupMs = Date.now();
+        const runSkinTextureOrphanSweep = label => {
+            void sweepOrphansInFolders(findPluginDataFolders(), {
+                liveNames: new Set(),
+                minAgeMs: SKIN_TEXTURE_DEFAULT_OPTIONS.orphanMinAgeMs,
+                maxMtimeMs: startupMs
+            }).then(report => {
+                if (report.removed.length) {
+                    log.info(`[skin-texture] ${label} removed ${report.removed.length} orphaned file(s).`);
+                }
+            }).catch(() => {});
+        };
+        runSkinTextureOrphanSweep('Startup sweep');
+        skinTextureOrphanSweepTimer = setTimeout(() => {
+            skinTextureOrphanSweepTimer = null;
+            runSkinTextureOrphanSweep('Delayed startup sweep');
+        }, SKIN_TEXTURE_DEFAULT_OPTIONS.orphanMinAgeMs + 5_000);
+        if (typeof skinTextureOrphanSweepTimer.unref === 'function') {
+            skinTextureOrphanSweepTimer.unref();
+        }
 
         log.info('Starting HTTP server...');
         startHttpServer();
@@ -1941,6 +2018,11 @@ app.on('before-quit', () => {
     if (devTempCleanupTimer) {
         clearInterval(devTempCleanupTimer);
         devTempCleanupTimer = null;
+    }
+
+    if (skinTextureOrphanSweepTimer) {
+        clearTimeout(skinTextureOrphanSweepTimer);
+        skinTextureOrphanSweepTimer = null;
     }
 
     // Clean up temp file

@@ -435,6 +435,7 @@ test('file_path results located outside tempDir are accepted and copied into the
 
 test('the existing generator runs the virtual provider end to end with a binary reference', async (t) => {
     const tempDir = createFixtureDirectory(t);
+    const finalPrompt = 'Use the reference with soft, directional light.';
     let observedPrompt = '';
     const application = express();
     application.use(express.json({ limit: '2mb' }));
@@ -449,7 +450,7 @@ test('the existing generator runs the virtual provider end to end with a binary 
             fs.writeFileSync(outputPath, ONE_PIXEL_PNG);
             return {
                 ok: true,
-                text: JSON.stringify({ status: 'done', images: [{ path: outputPath }] })
+                text: JSON.stringify({ status: 'done', images: [{ path: outputPath }], final_prompt: finalPrompt })
             };
         }
     }));
@@ -489,11 +490,18 @@ test('the existing generator runs the virtual provider end to end with a binary 
     assert.equal(results.length, 1);
     assert.equal(results[0].status, 'done');
     assert.equal(results[0].providerId, CLI_IMAGE_PROVIDER_ID);
+    assert.equal(results[0].enhanced_prompt, finalPrompt);
+    assert.equal(results[0].params.prompt, 'Use the reference.');
+    assert.equal(Object.hasOwn(results[0], 'final_response'), false);
     assert.match(observedPrompt, /primary_source_image: ".*_WH_CliScratch[\\/]+references[\\/]+[a-f0-9]{64}\.png"/);
     assert.match(results[0].image, /^\/api\/webhelper\/file\/generated\/generated_image_/);
     const finalResultPath = path.join(tempDir, '_WH_Generated', path.basename(results[0].image));
     assert.ok(fs.existsSync(finalResultPath));
-    assert.ok(fs.existsSync(finalResultPath.replace(/\.png$/, '.json')));
+    // Info derives its prompt without adding it to the existing request/response log.
+    const log = JSON.parse(fs.readFileSync(finalResultPath.replace(/\.png$/, '.json'), 'utf8'));
+    assert.equal(log.request.prompt, 'Use the reference.');
+    assert.equal(log.response_final.cli_response.final_prompt, finalPrompt);
+    assert.equal(Object.hasOwn(log, 'enhanced_prompt'), false);
     const referenceFiles = fs.readdirSync(path.join(tempDir, CLI_SCRATCH_DIRNAME, 'references'));
     assert.equal(referenceFiles.length, 1);
 });

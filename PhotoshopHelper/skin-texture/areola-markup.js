@@ -12,6 +12,7 @@
 
 const path = require('node:path');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { resolveUnpackedPath } = require('./unpacked-path');
 const { SkinRequestError } = require('./core-adapter');
 const { ellipseFromMoments, labelComponents, momentsOf } = require('./areola-detect');
 const { MAX_AREOLAS } = require('./areola-geometry');
@@ -42,7 +43,7 @@ const FIT_LEVEL = 128;
 const MAX_PIECES = 2000;
 
 /** Read the stencil at native size. The exchange file is consumed locally even on a refusal. */
-async function readMarkup(transport, { document, layerId, folder, nativeFolder, timeout, anchors = [] }) {
+async function readMarkup(transport, { document, layerId, folder, nativeFolder, timeout, anchors = [], workerTimeoutMs = 60_000 }) {
     const fileName = readScript.newReadFileName();
     let data, stencilParent = null;
     try {
@@ -68,19 +69,36 @@ async function readMarkup(transport, { document, layerId, folder, nativeFolder, 
     // Classification and fitting may touch millions of pixels. Keep the MCP and bridge
     // responsive and return only the two weights and the painted sides, never the RGBA strokes.
     const wholeCanvas = crop.x === 0 && crop.y === 0 && width === document.width && height === document.height;
-    const worker = new Worker(path.join(__dirname, 'areola-markup.js'), {
+    const worker = new Worker(resolveUnpackedPath(path.join(__dirname, 'areola-markup.js')), {
         workerData: { samples, components, crop, anchors, wholeCanvas }, transferList: [samples.buffer]
     });
+    let timer = null;
     try {
         return await new Promise((resolve, reject) => {
+            let settled = false;
+            const settle = fn => value => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                fn(value);
+            };
+            const finishResolve = settle(resolve);
+            const finishReject = settle(reject);
+            if (Number.isFinite(workerTimeoutMs) && workerTimeoutMs > 0) {
+                timer = setTimeout(() => {
+                    worker.terminate().catch(() => {});
+                    finishReject(new SkinRequestError('READ_TIMEOUT', 'Reading the areola stencil timed out.'));
+                }, workerTimeoutMs);
+            }
             worker.once('message', result => {
-                if (result.error) reject(new SkinRequestError(result.error.code, result.error.message));
-                else resolve({ ...result, stencilParent });
+                if (result.error) finishReject(new SkinRequestError(result.error.code, result.error.message));
+                else finishResolve({ ...result, stencilParent });
             });
-            worker.once('error', reject);
-            worker.once('exit', code => reject(new Error(`The areola stencil worker exited (${code}) without a result.`)));
+            worker.once('error', finishReject);
+            worker.once('exit', code => finishReject(new Error(`The areola stencil worker exited (${code}) without a result.`)));
         });
     } finally {
+        clearTimeout(timer);
         await worker.terminate();
     }
 }

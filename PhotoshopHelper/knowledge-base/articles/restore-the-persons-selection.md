@@ -53,9 +53,11 @@ await imaging.putSelection({
 });
 ```
 
-`getSelection` trims its result to the part of the canvas that actually has selected
-pixels, so keep `sourceBounds` — without it you will put the selection back in the wrong
-place. Call `dispose()` on the image data when you are done with it.
+Keep `sourceBounds` with the returned pixel data so you can restore it at the actual
+origin. A feathered selection can return bounds outside the canvas. The left edge was
+−264 px in task-01054e. When sampling the data, subtract `sourceBounds.left` and
+`sourceBounds.top` from document coordinates and check the resulting buffer indices.
+Call `dispose()` on the image data when you are done with it.
 
 ## Source
 

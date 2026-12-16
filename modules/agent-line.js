@@ -501,7 +501,8 @@ function checkIdleTimeout() {
  * @returns {Promise<void>}
  */
 async function refresh() {
-    const state = await callHelper('/state');
+    // The line only renders task and channel data, so avoid rescanning knowledge-base files.
+    const state = await callHelper('/state?includeKnowledgeBase=false');
     helperReachable = Boolean(state);
     render(state);
     checkIdleTimeout();

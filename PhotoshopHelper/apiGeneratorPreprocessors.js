@@ -570,6 +570,40 @@ const preprocessors = {
             mask_image: out_mask,
             reference_images: reference_images
         };
+    },
+    /**
+     * Re-encodes a non-PNG mask into lossless PNG for APIs that strictly reject JPEG/WebP masks.
+     */
+    async ensure_mask_png(provider, payload) {
+        const { source_image, mask_image, reference_images } = payload;
+        if (!mask_image || provider?.image_format === 'file_path') return null;
+        if (mask_image.startsWith('http://') || mask_image.startsWith('https://')) return null;
+
+        let rawBase64 = mask_image;
+        if (rawBase64.startsWith('data:image/')) {
+            const commaIdx = rawBase64.indexOf(',');
+            if (commaIdx === -1) return null;
+            rawBase64 = rawBase64.slice(commaIdx + 1);
+        }
+
+        // Verify real PNG magic bytes (89 50 4E 47) rather than trusting Data URI headers
+        const headerBytes = Buffer.from(rawBase64.substring(0, 12), 'base64');
+        const isPng = headerBytes.length >= 4
+            && headerBytes[0] === 0x89
+            && headerBytes[1] === 0x50
+            && headerBytes[2] === 0x4E
+            && headerBytes[3] === 0x47;
+        if (isPng) return null;
+
+        const maskParsed = parseImageInput(mask_image);
+        if (!maskParsed) return null;
+
+        const out_mask = maskParsed.pack(maskParsed.image, 'image/png');
+        return {
+            source_image,
+            mask_image: out_mask,
+            reference_images
+        };
     }
 };
 
