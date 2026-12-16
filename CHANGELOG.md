@@ -2,7 +2,7 @@
 
 All notable changes to **FromPS / ToPS** and **PhotoshopHelper** are documented in this file.
 
-## [Unreleased]
+## [1.4.0]
 
 ### 💬 What's New & Feedback
 - **What's New**: Added a window showing the latest news and release updates.

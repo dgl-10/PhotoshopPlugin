@@ -127,7 +127,7 @@ be forwarded to the paid provider. A `providerId` request must therefore include
 | `generation_modes` | Must include the effective `t2i` or `i2i` mode. |
 | `parameters` | Source of `params` keys and allowed values. |
 | `mask_handling.supported` / `required` | Whether a mask may or must be supplied. |
-| `max_reference_images` | Cap on remaining references after normalization. Number or `depends_on` object. |
+| `max_reference_images` | Total input image budget (source, references, and referential mask). Number or `depends_on` object. |
 | `allowed_aspect_ratios` | Constraint on root `aspect_ratio`. Absent, array, `[]`, or `depends_on` object. |
 | `supports_negative_prompt` | If true, send the negative-prompt parameter (empty string is allowed). |
 | `english_only` | Informational: `false` (multilingual), `true` (English only), or `"recommended"` (English recommended). |
@@ -198,15 +198,19 @@ after HTTP `202`, not as a synchronous `400`.
 
 #### References
 
-After source/reference normalization, the number of remaining references must be at
-most the resolved `max_reference_images`. `0` means no remaining references.
+`max_reference_images` is the **total input image budget** accepted by the provider
+(source image, references, and any referential mask combined). `0` means the provider
+accepts no reference images.
 
-A single path in `referenceImagePaths` with no `sourceImagePath` becomes the source
-and does not consume a reference slot.
+- When `sourceImagePath` is provided, it consumes 1 slot, leaving at most
+  `max_reference_images - 1` entries in `referenceImagePaths`.
+- When `sourceImagePath` is omitted, the first entry in `referenceImagePaths` is
+  promoted to the source image, so `referenceImagePaths` may contain up to the full
+  `max_reference_images` budget.
 
 If `max_reference_images` is an object, resolve `depends_on` first. If the mask is
-active and `mask_handling.type` is `first_referential` or `last_referential`, subtract
-one from the resolved limit.
+active and `mask_handling.type` is `first_referential` or `last_referential`, the mask
+consumes 1 additional slot from that budget.
 
 #### Resolving `depends_on`
 
@@ -214,11 +218,11 @@ one from the resolved limit.
 
 ```json
 {
-  "default": 7,
+  "default": 8,
   "depends_on": "model_flux2",
   "values": {
-    "klein-9b": 3,
-    "klein-4b": 3
+    "klein-9b": 4,
+    "klein-4b": 4
   }
 }
 ```
@@ -236,7 +240,7 @@ Condensed discovery (dropdown `options` truncated):
 {
   "id": "gpt_image_2_openai",
   "generation_modes": ["t2i", "i2i"],
-  "max_reference_images": 15,
+  "max_reference_images": 16,
   "supports_negative_prompt": false,
   "mask_handling": { "supported": true, "required": false },
   "single_image_per_request": false,
@@ -266,10 +270,11 @@ every `name` is present, dropdowns use `value` strings such as `"2-"`, and
 #### Example: `bfl_flux2` (`depends_on`)
 
 `max_reference_images` depends on `model_flux2`. Choosing `"klein-4b"` resolves the
-limit to `3`. `mask_handling.type` is `first_referential`, so an active mask leaves
-two user reference slots. `params` must still include the other declared names
-(`output_resolution_mp`, `input_optimization`, `transparent_bg`) even when only the
-model is being overridden. See **First reference used as source**.
+total image budget to `4`. With an explicit `sourceImagePath` (1 slot) and an active
+`first_referential` mask (1 slot), two user reference slots remain (or three without
+a mask). `params` must still include the other declared names (`output_resolution_mp`,
+`input_optimization`, `transparent_bg`) even when only the model is being overridden.
+See **First reference used as source**.
 
 ## Authentication
 
@@ -378,7 +383,7 @@ omit the field because provider preprocessing can derive dimensions from its sou
 - `generation_modes`: Array containing `"t2i"` and/or `"i2i"`.
 - `image_format`: Format string (e.g. `"url"`, `"data_uri"`, or `"base64_raw"`).
 - `request_config`: Request template object including `endpoint_url`, `method`, `headers`, and `body_template`.
-- `response_config`: Response handler configuration object. Its `$ref` field must match a handler name already defined in Helper's active provider configuration (e.g. `"replicate"`, `"fal"`, `"sync"`, `"bfl"`). If an unknown `$ref` is specified, the request is rejected with HTTP `400`.
+- `response_config`: Response handler configuration object. Its `$ref` field must match a handler name already defined in Helper's active provider configuration (e.g. `"replicate"`, `"fal"`, `"sync"`, `"bfl"`, `"civitai"`). If an unknown `$ref` is specified, the request is rejected with HTTP `400`.
 - `id` (optional): Identifier used in status outputs and generated filenames. Defaults to `"inline"`.
 
 An inline object is not looked up in discovery. `parameters` may be omitted; `params`
@@ -492,7 +497,7 @@ provider into a request**.
       "endpoint_url": "https://api.replicate.com/v1/models/black-forest-labs/flux-schnell/predictions",
       "method": "POST",
       "headers": {
-        "Authorization": "Bearer {{env:REPLICATE_API_TOKEN}}",
+        "Authorization": "Bearer {{env:REPLICATE_API_KEY}}",
         "Content-Type": "application/json"
       },
       "body_template": {

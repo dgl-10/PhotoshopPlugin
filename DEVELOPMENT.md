@@ -157,11 +157,14 @@ Direct access to the system clipboard (for images) and Drag & Drop from the plug
 │   ├── batchplay-watch.js                # batchPlay execution wrapper capturing silent descriptor errors
 │   ├── command-handlers.js               # Execution handlers for agent tool commands inside Photoshop
 │   ├── copy-layer.js                     # Isolated Copy layer capture (validation, frame alignment, PNG encoding)
+│   ├── copy-merged.js                    # Transparent Copy Merged capture via imaging.getPixels (alpha-preserving)
 │   ├── error-text.js                     # Error formatting utility normalizing Photoshop and script errors
 │   ├── fs.js                             # File and Base64 module (UXP File Access)
 │   ├── helper.js                         # API client for network communication with PhotoshopHelper
 │   ├── image-size.js                     # Reads real pixel size from PNG/JPEG headers (Place scaling correction)
 │   ├── image-utils.js                    # Image processing utilities (crop, masks, resize)
+│   ├── modal-scope.js                    # Modal scope helper for agent commands (waits/retries while Photoshop is busy)
+│   ├── pixel-depth.js                    # Shared 16-bit/32-bit pixel depth detection and 8-bit normalization helpers
 │   ├── ps.js                             # Core Photoshop API module (Inpaint, Capture, Layers)
 │   ├── settings.js                       # Settings management and UI rendering
 │   ├── ui.js                             # Button and input state management

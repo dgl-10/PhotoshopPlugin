@@ -2050,7 +2050,7 @@ A provider that bundles multiple Alibaba-family models (Wan 2.5/2.6/2.7, Qwen 2)
             "name": "Wan/Qwen via Fal API Key (from $0.03/per image)",
             "tags": {
                 "provider": "fal",
-                "family": "alibaba"
+                "family": ["alibaba", "wan", "qwen"]
             },
             "nice_name": {
                 "depends_on": "model_alibaba",

@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = "1.3.6";
+  const APP_VERSION = "1.4.0";
 
   // Update dynamic version links and text elements
   document.querySelectorAll("[data-version-href]").forEach((el) => {

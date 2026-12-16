@@ -31,6 +31,7 @@ FAL_API_KEY=
 REPLICATE_API_KEY=
 BFL_API_KEY=
 OPENAI_API_KEY=
+GOOGLE_API_KEY=
 CIVITAI_API_KEY=
 
 # Standard key injection via environment variables is also supported.
